@@ -1,6 +1,7 @@
+use crate::ffmpeg::transcode_wav_to_flac;
 use chrono::Local;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{SampleFormat, Stream};
+use cpal::{SampleFormat, Stream, SupportedStreamConfig};
 use std::fs::{self, File};
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::PathBuf;
@@ -8,7 +9,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Native WAV audio recorder using `cpal` default input device (microphone or loopback).
+/// Native audio recorder supporting both Microphone input and System Audio loopback
+/// (native WASAPI loopback on Windows, monitor/loopback source on Linux/macOS).
+/// Automatically transcodes finished takes to lossless FLAC when `ffmpeg` is available,
+/// otherwise preserves the lossless WAV directly.
 pub struct AudioRecorder {
     recording: Arc<AtomicBool>,
     stream: Option<Stream>,
@@ -103,17 +107,24 @@ impl AudioRecorder {
                 .unwrap_or(false)
     }
 
-    pub fn start(&mut self, folder: Option<PathBuf>) -> Result<PathBuf, String> {
+    /// Starts recording from either the microphone (`microphone = true`) or system audio loopback (`microphone = false`).
+    pub fn start(&mut self, microphone: bool, folder: Option<PathBuf>) -> Result<PathBuf, String> {
         if self.is_recording() {
             return Err("Already recording".into());
         }
+
         let host = cpal::default_host();
-        let device = host
-            .default_input_device()
-            .ok_or_else(|| "No audio input device available".to_string())?;
-        let config = device
-            .default_input_config()
-            .map_err(|e| format!("Input config error: {e}"))?;
+        let (device, config): (cpal::Device, SupportedStreamConfig) = if microphone {
+            let dev = host
+                .default_input_device()
+                .ok_or_else(|| "No microphone / audio input device available".to_string())?;
+            let cfg = dev
+                .default_input_config()
+                .map_err(|e| format!("Microphone config error: {e}"))?;
+            (dev, cfg)
+        } else {
+            select_system_loopback_device(&host)?
+        };
 
         let dir = folder.unwrap_or_else(|| {
             directories::UserDirs::new()
@@ -154,7 +165,7 @@ impl AudioRecorder {
                     err_fn,
                     None,
                 )
-                .map_err(|e| format!("Build input stream error: {e}"))?,
+                .map_err(|e| format!("Build capture stream error: {e}"))?,
             SampleFormat::I16 => device
                 .build_input_stream(
                     &stream_cfg,
@@ -169,8 +180,8 @@ impl AudioRecorder {
                     err_fn,
                     None,
                 )
-                .map_err(|e| format!("Build input stream error: {e}"))?,
-            other => return Err(format!("Unsupported input format: {other:?}")),
+                .map_err(|e| format!("Build capture stream error: {e}"))?,
+            other => return Err(format!("Unsupported capture sample format: {other:?}")),
         };
 
         self.recording.store(true, Ordering::Relaxed);
@@ -196,6 +207,45 @@ impl AudioRecorder {
                 let _ = w.finalize();
             }
         }
-        self.output_path.take()
+        let wav_path = self.output_path.take()?;
+        // Upgrade cleanly to lossless FLAC if ffmpeg is installed, otherwise keep lossless WAV
+        Some(transcode_wav_to_flac(&wav_path).unwrap_or(wav_path))
     }
+}
+
+fn select_system_loopback_device(
+    host: &cpal::Host,
+) -> Result<(cpal::Device, SupportedStreamConfig), String> {
+    // On Windows WASAPI, `cpal` supports native system loopback capture directly on the default output device!
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(out_dev) = host.default_output_device() {
+            if let Ok(cfg) = out_dev.default_output_config() {
+                return Ok((out_dev, cfg));
+            }
+        }
+    }
+
+    // On Linux / macOS: look for a monitor / loopback / stereo mix input device
+    if let Ok(devs) = host.input_devices() {
+        for dev in devs {
+            if let Ok(name) = dev.name() {
+                let low = name.to_ascii_lowercase();
+                if low.contains("monitor") || low.contains("loopback") || low.contains("stereo mix") {
+                    if let Ok(cfg) = dev.default_input_config() {
+                        return Ok((dev, cfg));
+                    }
+                }
+            }
+        }
+    }
+
+    // Fallback to default input device if no loopback device exists
+    let dev = host
+        .default_input_device()
+        .ok_or_else(|| "No system loopback or audio input device available".to_string())?;
+    let cfg = dev
+        .default_input_config()
+        .map_err(|e| format!("Input config error: {e}"))?;
+    Ok((dev, cfg))
 }

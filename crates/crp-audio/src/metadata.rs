@@ -77,7 +77,7 @@ pub fn probe_track_metadata(path: &Path) -> Option<TrackMetadata> {
     }
 
     if duration_secs <= 0.0 {
-        return None;
+        return crate::ffmpeg::probe_with_ffprobe(path);
     }
 
     if title.is_empty() {

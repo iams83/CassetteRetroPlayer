@@ -8,9 +8,9 @@ use crate::ui::library_view::{LibraryUiAction, show_library_view};
 use crate::ui::search_modal::{SearchModalState, show_search_modal};
 use crp_audio::{
     AudioCommand, AudioEngine, AudioEvent, AudioRecorder, LoudnessManager, MechanicSound,
-    TapeMachine, probe_track_metadata,
+    probe_track_metadata,
 };
-use crp_core::i18n::Language;
+use crp_core::i18n::{Language, tr};
 use crp_core::model::track::{is_audio_file, is_playlist_file};
 use crp_core::model::{
     AutoReverse, Cassette, CassetteDesignModel, CassetteLibrary, DeckSettings, Side, Track,
@@ -35,7 +35,6 @@ pub struct LaunchOptions {
     pub record_folder: Option<PathBuf>,
     pub record_max_minutes: u64,
     pub media_keys: bool,
-    pub tapemachine_dir: Option<PathBuf>,
 }
 
 enum ActiveView {
@@ -74,7 +73,6 @@ pub struct CassetteRetroApp {
     loudness: LoudnessManager,
     recorder: AudioRecorder,
     record_folder: Option<PathBuf>,
-    _tape_machine: TapeMachine,
     media_keys: MediaKeysBridge,
 
     gpu: Option<GpuCassetteBridge>,
@@ -82,6 +80,8 @@ pub struct CassetteRetroApp {
     search_modal: SearchModalState,
     status_banner: Option<(String, Instant)>,
     missing_count: usize,
+    content_editor_pointer_side: Option<Side>,
+    obj_export_dialog: Option<PathBuf>,
 }
 
 impl CassetteRetroApp {
@@ -160,13 +160,14 @@ impl CassetteRetroApp {
             loudness,
             recorder: AudioRecorder::new(opts.record_max_minutes),
             record_folder: opts.record_folder,
-            _tape_machine: TapeMachine::new(opts.tapemachine_dir),
             media_keys,
             gpu,
             deck_ui: DeckPanelState::default(),
             search_modal: SearchModalState::default(),
             status_banner,
             missing_count,
+            content_editor_pointer_side: None,
+            obj_export_dialog: None,
         }
     }
 
@@ -407,9 +408,17 @@ impl CassetteRetroApp {
             return;
         }
         self.stop_transport(false);
-        match self.recorder.start(self.record_folder.clone()) {
+        match self
+            .recorder
+            .start(self.settings.record_microphone, self.record_folder.clone())
+        {
             Ok(path) => {
-                self.show_banner(format!("Recording to {}", path.display()));
+                let src = if self.settings.record_microphone {
+                    "Microphone"
+                } else {
+                    "System audio"
+                };
+                self.show_banner(format!("Recording ({src}) to {}", path.display()));
             }
             Err(err) => {
                 self.show_banner(format!("Recording failed: {err}"));
@@ -649,7 +658,9 @@ impl CassetteRetroApp {
             );
             if let Some(mesh) = gpu.cached_mesh(cassette_index) {
                 match export_obj_mtl(mesh, &obj_path, Some(&side_a_name), Some(&side_b_name)) {
-                    Ok(()) => self.show_banner(format!("Exported 3D OBJ + MTL to {}", obj_path.display())),
+                    Ok(()) => {
+                        self.obj_export_dialog = Some(obj_path);
+                    }
                     Err(e) => self.show_banner(format!("OBJ export failed: {e}")),
                 }
             }
@@ -1010,6 +1021,7 @@ impl eframe::App for CassetteRetroApp {
         self.handle_keyboard_shortcuts(ctx);
 
         // Native OS drag & drop handling
+        let dragging_files = ctx.input(|i| !i.raw.hovered_files.is_empty());
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -1019,10 +1031,48 @@ impl eframe::App for CassetteRetroApp {
         });
         if !dropped.is_empty() {
             let editor_side = match self.view {
-                ActiveView::ContentEditor { cassette_index } => Some((cassette_index, Side::A)),
+                ActiveView::ContentEditor { cassette_index } => Some((
+                    cassette_index,
+                    self.content_editor_pointer_side.unwrap_or(Side::A),
+                )),
                 _ => None,
             };
             self.handle_dropped_paths(dropped, editor_side);
+        }
+
+        // Export 3D OBJ confirmation dialog ("Open file / Open folder / Close")
+        if let Some(exported_path) = self.obj_export_dialog.clone() {
+            let mut close_dialog = false;
+            egui::Window::new(tr(self.lang, "Export 3D OBJ...").trim_end_matches("..."))
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.label("Exported 3D OBJ (with MTL & label textures) to:");
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(exported_path.display().to_string())
+                            .monospace()
+                            .color(Color32::from_rgb(255, 206, 100)),
+                    );
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button(tr(self.lang, "Open file")).clicked() {
+                            open_path_default(&exported_path);
+                            close_dialog = true;
+                        }
+                        if ui.button(tr(self.lang, "Open folder")).clicked() {
+                            open_file_in_os_explorer(&exported_path);
+                            close_dialog = true;
+                        }
+                        if ui.button(tr(self.lang, "Close")).clicked() {
+                            close_dialog = true;
+                        }
+                    });
+                });
+            if close_dialog {
+                self.obj_export_dialog = None;
+            }
         }
 
         // Global search modal (Ctrl+F)
@@ -1076,6 +1126,7 @@ impl eframe::App for CassetteRetroApp {
                         self.case_shown,
                         &self.settings,
                         self.loudness.pending_count(),
+                        self.lang,
                     );
                     for a in actions {
                         self.handle_deck_action(a);
@@ -1281,15 +1332,15 @@ impl eframe::App for CassetteRetroApp {
                         }
 
                         resp.context_menu(|ui| {
-                            if ui.button("Edit case design...").clicked() {
+                            if ui.button(tr(self.lang, "Edit case design...")).clicked() {
                                 self.view = ActiveView::DesignEditor(DesignEditorState::new(c_idx, cassette.current_side));
                                 ui.close_menu();
                             }
-                            if ui.button("Edit content...").clicked() {
+                            if ui.button(tr(self.lang, "Edit content...")).clicked() {
                                 self.view = ActiveView::ContentEditor { cassette_index: c_idx };
                                 ui.close_menu();
                             }
-                            if ui.button("Show track list (I)").clicked() {
+                            if ui.button(tr(self.lang, "Show track list (I)")).clicked() {
                                 self.case_shown = true;
                                 ui.close_menu();
                             }
@@ -1336,7 +1387,9 @@ impl eframe::App for CassetteRetroApp {
                         let mut save_now = false;
 
                         if let Some(cassette) = self.library.cassettes.get_mut(c_idx) {
-                            for act in show_content_editor(ui, cassette, self.lang) {
+                            let res = show_content_editor(ui, cassette, self.lang, dragging_files);
+                            self.content_editor_pointer_side = res.pointer_side;
+                            for act in res.actions {
                                 match act {
                                     ContentEditorAction::Changed => {
                                         if let Some(gpu) = self.gpu.as_mut() {
@@ -1383,6 +1436,24 @@ impl eframe::App for CassetteRetroApp {
         if animating || self.recorder.is_recording() || self.loudness.pending_count() > 0 {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
+    }
+}
+
+fn open_path_default(path: &std::path::Path) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", ""])
+            .arg(path)
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(path).spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(path).spawn();
     }
 }
 

@@ -1,4 +1,5 @@
 use crp_audio::LevelMeter;
+use crp_core::i18n::{Language, tr};
 use crp_core::model::{Cassette, DeckSettings, Side, Track, TransportStatus};
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 use std::f32::consts::PI;
@@ -128,6 +129,7 @@ pub fn show_deck_panel(
     case_shown: bool,
     settings: &DeckSettings,
     loudness_pending: usize,
+    lang: Language,
 ) -> Vec<DeckUiAction> {
     let mut actions = Vec::new();
     let avail_w = ui.available_width().max(480.0);
@@ -252,10 +254,10 @@ pub fn show_deck_panel(
         p.rect_stroke(wheel_rect, CornerRadius::same(2), Stroke::new(0.9_f32, Color32::from_rgb(44, 48, 56)), StrokeKind::Inside);
     }
 
-    if micro_key(ui, to_rect(126.0, 29.0, 58.0, 17.0), "RESET", false, Color32::from_rgb(180, 184, 192), scale, "Reset tape counter to 000 (Key 0)") {
+    if micro_key(ui, to_rect(126.0, 29.0, 58.0, 17.0), "RESET", false, Color32::from_rgb(180, 184, 192), scale, tr(lang, "Reset tape counter to 000 (Key 0)")) {
         actions.push(DeckUiAction::ResetCounter);
     }
-    if micro_key(ui, to_rect(126.0, 49.0, 58.0, 17.0), "MEM", settings.memory_stop, Color32::from_rgb(255, 176, 0), scale, "Memory stop: rewind stops at 000") {
+    if micro_key(ui, to_rect(126.0, 49.0, 58.0, 17.0), "MEM", settings.memory_stop, Color32::from_rgb(255, 176, 0), scale, tr(lang, "Memory stop: rewind stops at 000")) {
         actions.push(DeckUiAction::ToggleMemoryStop);
     }
 
@@ -400,40 +402,40 @@ pub fn show_deck_panel(
         settings.auto_reverse != crp_core::model::AutoReverse::Off,
         Color32::from_rgb(83, 215, 105),
         scale,
-        "Auto Reverse mode: OFF / ONCE / LOOP",
+        tr(lang, "Auto Reverse mode: OFF / ONCE / LOOP"),
     ) {
         actions.push(DeckUiAction::CycleAutoReverse);
     }
-    if micro_key(ui, to_rect(616.0, sw_y, 52.0, sw_h), "|<<", false, Color32::from_rgb(190, 196, 204), scale, "Track Search Back (Page Up)") {
+    if micro_key(ui, to_rect(616.0, sw_y, 52.0, sw_h), "|<<", false, Color32::from_rgb(190, 196, 204), scale, tr(lang, "Track Search Back (Page Up)")) {
         actions.push(DeckUiAction::TrackSearch(-1));
     }
-    if micro_key(ui, to_rect(674.0, sw_y, 52.0, sw_h), ">>|", false, Color32::from_rgb(190, 196, 204), scale, "Track Search Forward (Page Down)") {
+    if micro_key(ui, to_rect(674.0, sw_y, 52.0, sw_h), ">>|", false, Color32::from_rgb(190, 196, 204), scale, tr(lang, "Track Search Forward (Page Down)")) {
         actions.push(DeckUiAction::TrackSearch(1));
     }
-    if micro_key(ui, to_rect(734.0, sw_y, 64.0, sw_h), "LIST", case_shown, Color32::from_rgb(255, 176, 0), scale, "Open/close cassette case inlay tracklist (Key I)") {
+    if micro_key(ui, to_rect(734.0, sw_y, 64.0, sw_h), "LIST", case_shown, Color32::from_rgb(255, 176, 0), scale, tr(lang, "Open/close cassette case inlay tracklist (Key I)")) {
         actions.push(DeckUiAction::ToggleCase);
     }
-    if micro_key(ui, to_rect(804.0, sw_y, 66.0, sw_h), "FIND", false, Color32::from_rgb(120, 195, 255), scale, "Search tracks across all cassettes (Ctrl+F)") {
+    if micro_key(ui, to_rect(804.0, sw_y, 66.0, sw_h), "FIND", false, Color32::from_rgb(120, 195, 255), scale, tr(lang, "Search tracks across all cassettes (Ctrl+F)")) {
         actions.push(DeckUiAction::OpenSearch);
     }
-    if micro_key_rec(ui, to_rect(876.0, sw_y, 70.0, sw_h), recording, scale, "Start / stop audio recording onto this side (Key R)") {
+    if micro_key_rec(ui, to_rect(876.0, sw_y, 70.0, sw_h), recording, scale, tr(lang, "Start / stop audio recording onto this side (Key R)")) {
         actions.push(DeckUiAction::ToggleRecord);
     }
 
     // Second row of tactical switches
-    if micro_key(ui, to_rect(534.0, sw_y2, 76.0, sw_h), "SND", settings.mechanic_sounds, Color32::from_rgb(255, 176, 0), scale, "Toggle synthesized mechanism & button noises") {
+    if micro_key(ui, to_rect(534.0, sw_y2, 76.0, sw_h), "SND", settings.mechanic_sounds, Color32::from_rgb(255, 176, 0), scale, tr(lang, "Toggle synthesized mechanism & button noises")) {
         actions.push(DeckUiAction::ToggleSounds);
     }
     let lvl_tip = if loudness_pending > 0 {
-        format!("EBU R 128 loudness levelling (measuring {loudness_pending} tracks in background)")
+        format!("{} ({loudness_pending})", tr(lang, "EBU R 128 loudness levelling: keeps all tracks at balanced loudness"))
     } else {
-        "EBU R 128 loudness levelling: keeps all tracks at balanced loudness".to_string()
+        tr(lang, "EBU R 128 loudness levelling: keeps all tracks at balanced loudness").to_string()
     };
     if micro_key(ui, to_rect(616.0, sw_y2, 78.0, sw_h), "LVL R128", settings.levelling, Color32::from_rgb(83, 215, 105), scale, &lvl_tip) {
         actions.push(DeckUiAction::ToggleLevelling);
     }
     let mic_label = if settings.record_microphone { "IN:MIC" } else { "IN:SYS" };
-    if micro_key(ui, to_rect(700.0, sw_y2, 74.0, sw_h), mic_label, settings.record_microphone, Color32::from_rgb(255, 176, 0), scale, "Toggle recording input source") {
+    if micro_key(ui, to_rect(700.0, sw_y2, 74.0, sw_h), mic_label, settings.record_microphone, Color32::from_rgb(255, 176, 0), scale, tr(lang, "Toggle recording input source (System audio loopback / Microphone)")) {
         actions.push(DeckUiAction::ToggleMicSource);
     }
 
@@ -454,19 +456,19 @@ pub fn show_deck_panel(
 
     // ── 4. Vertical Physical Volume Fader (Right) ───────────────────────────────
     let vol_rect = to_rect(958.0, 10.0, 60.0, 114.0);
-    if let Some(new_vol) = paint_volume_fader(ui, vol_rect, settings.master_volume, scale) {
+    if let Some(new_vol) = paint_volume_fader(ui, vol_rect, settings.master_volume, scale, tr(lang, "Volume: drag fader or scroll mouse wheel")) {
         actions.push(DeckUiAction::SetVolume(new_vol));
     }
 
     // ── 5. Lower Mechanical Transport Key Bay (Pure Vector Icons) ───────────────
     let keys: &[(TransportIcon, &str, bool, Color32, DeckUiAction, &str)] = &[
-        (TransportIcon::Eject, "EJECT", false, Color32::from_rgb(220, 224, 232), DeckUiAction::Eject, "Eject cassette and return to shelf (Esc)"),
-        (TransportIcon::Stop, "STOP", status == TransportStatus::Stop, Color32::from_rgb(235, 145, 75), DeckUiAction::Stop, "Stop tape"),
-        (TransportIcon::Rwnd, "RWND", status == TransportStatus::Rwnd, Color32::from_rgb(255, 190, 50), DeckUiAction::Rewind, "Rewind tape (Left Arrow)"),
-        (TransportIcon::Play, "PLAY", status == TransportStatus::Play && !paused, Color32::from_rgb(83, 215, 105), DeckUiAction::Play, "Play cassette (Space)"),
-        (TransportIcon::Ffwd, "FFWD", status == TransportStatus::Ffwd, Color32::from_rgb(255, 190, 50), DeckUiAction::Ffwd, "Fast forward tape (Right Arrow)"),
-        (TransportIcon::Pause, "PAUSE", paused, Color32::from_rgb(255, 176, 0), DeckUiAction::Pause, "Pause / resume playback"),
-        (TransportIcon::Flip, "FLIP", false, Color32::from_rgb(120, 195, 255), DeckUiAction::Reverse, "Flip cassette to the other side (3D)"),
+        (TransportIcon::Eject, "EJECT", false, Color32::from_rgb(220, 224, 232), DeckUiAction::Eject, tr(lang, "Eject cassette and return to shelf (Esc)")),
+        (TransportIcon::Stop, "STOP", status == TransportStatus::Stop, Color32::from_rgb(235, 145, 75), DeckUiAction::Stop, tr(lang, "Stop tape")),
+        (TransportIcon::Rwnd, "RWND", status == TransportStatus::Rwnd, Color32::from_rgb(255, 190, 50), DeckUiAction::Rewind, tr(lang, "Rewind tape (Left Arrow)")),
+        (TransportIcon::Play, "PLAY", status == TransportStatus::Play && !paused, Color32::from_rgb(83, 215, 105), DeckUiAction::Play, tr(lang, "Play cassette (Space)")),
+        (TransportIcon::Ffwd, "FFWD", status == TransportStatus::Ffwd, Color32::from_rgb(255, 190, 50), DeckUiAction::Ffwd, tr(lang, "Fast forward tape (Right Arrow)")),
+        (TransportIcon::Pause, "PAUSE", paused, Color32::from_rgb(255, 176, 0), DeckUiAction::Pause, tr(lang, "Pause / resume playback")),
+        (TransportIcon::Flip, "FLIP", false, Color32::from_rgb(120, 195, 255), DeckUiAction::Reverse, tr(lang, "Flip cassette to the other side (3D)")),
     ];
 
     let bay_x = 16.0;
@@ -576,7 +578,7 @@ fn paint_vu_meter(p: &egui::Painter, rect: Rect, ch: usize, needle_val: f32, pea
     clipped.circle_stroke(cap_center, 11.0 * scale, Stroke::new(1.0_f32, Color32::from_rgb(70, 74, 84)));
 }
 
-fn paint_volume_fader(ui: &mut Ui, rect: Rect, volume: u8, scale: f32) -> Option<u8> {
+fn paint_volume_fader(ui: &mut Ui, rect: Rect, volume: u8, scale: f32, tip: &str) -> Option<u8> {
     let resp = ui.allocate_rect(rect, Sense::click_and_drag());
     let mut new_vol = None;
     let track_top = rect.top() + 26.0 * scale;
@@ -643,7 +645,7 @@ fn paint_volume_fader(ui: &mut Ui, rect: Rect, volume: u8, scale: f32) -> Option
         Color32::from_rgb(160, 165, 174),
     );
 
-    resp.on_hover_text("Volume: drag fader or scroll mouse wheel");
+    resp.on_hover_text(tip);
     new_vol
 }
 

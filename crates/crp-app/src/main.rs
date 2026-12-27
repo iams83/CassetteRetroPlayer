@@ -33,10 +33,6 @@ struct Cli {
     #[arg(long)]
     no_media_keys: bool,
 
-    /// External tape simulation scripts folder (band-an / band-aus)
-    #[arg(long, env = "CASSETTE_TAPEMACHINE")]
-    tapemachine: Option<PathBuf>,
-
     /// Disable all audio output (for testing)
     #[arg(long)]
     silent: bool,
@@ -68,7 +64,6 @@ fn main() -> eframe::Result<()> {
         record_folder: cli.record_folder,
         record_max_minutes: cli.record_max_minutes,
         media_keys: !cli.no_media_keys,
-        tapemachine_dir: cli.tapemachine,
     };
 
     let mut viewport = egui::ViewportBuilder::default()

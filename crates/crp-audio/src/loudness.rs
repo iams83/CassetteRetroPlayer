@@ -162,8 +162,25 @@ fn persist_cache(cache: &Arc<Mutex<HashMap<PathBuf, CachedEntry>>>, save_path: &
     }
 }
 
-/// Computes linear EBU R 128 loudness gain for an audio file in pure Rust (`symphonia` + `ebur128`).
+/// Computes linear EBU R 128 loudness gain for an audio file (`symphonia` native + `ffmpeg` fallback for Opus/WMA/etc.).
 pub fn measure_file_gain(path: &Path) -> Option<f32> {
+    if let Some(g) = measure_with_symphonia(path) {
+        return Some(g);
+    }
+    // Fallback for Opus / WMA / APE / WavPack via ffmpeg pipe
+    let mut dec = crate::ffmpeg::FfmpegPipeDecoder::open(path, 0.0, 48_000).ok()?;
+    let mut meter = EbuR128::new(2, 48_000, Mode::I | Mode::SAMPLE_PEAK).ok()?;
+    let mut buf = Vec::with_capacity(8192);
+    while dec.next_stereo_chunk(&mut buf).unwrap_or(false) {
+        if !buf.is_empty() {
+            let _ = meter.add_frames_f32(&buf);
+            buf.clear();
+        }
+    }
+    finalize_ebur128_gain(&meter, 2)
+}
+
+fn measure_with_symphonia(path: &Path) -> Option<f32> {
     let file = fs::File::open(path).ok()?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
@@ -214,6 +231,10 @@ pub fn measure_file_gain(path: &Path) -> Option<f32> {
         }
     }
 
+    finalize_ebur128_gain(&meter, channels)
+}
+
+fn finalize_ebur128_gain(meter: &EbuR128, channels: u32) -> Option<f32> {
     let loudness = meter.loudness_global().ok()?;
     if !loudness.is_finite() || loudness < -60.0 {
         return Some(1.0);

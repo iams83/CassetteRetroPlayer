@@ -66,7 +66,7 @@ pub fn show_search_modal(
         .show(ctx, |ui| {
             let te = ui.add(
                 egui::TextEdit::singleline(&mut state.query)
-                    .hint_text("Artist, title, album, or cassette name...")
+                    .hint_text(tr(lang, "Artist, title, album, or cassette name..."))
                     .desired_width(f32::INFINITY),
             );
             if state.focus_input {
@@ -80,12 +80,12 @@ pub fn show_search_modal(
 
             if state.query.trim().is_empty() {
                 ui.label(
-                    RichText::new("Type keywords to search across all cassettes (accents ignored).")
+                    RichText::new(tr(lang, "Type keywords to search across all cassettes (accents ignored)."))
                         .color(Color32::from_rgb(150, 156, 168)),
                 );
             } else if hits.is_empty() {
                 ui.label(
-                    RichText::new("No matching tracks found.")
+                    RichText::new(tr(lang, "No matching tracks found."))
                         .color(Color32::from_rgb(180, 140, 140)),
                 );
             } else {

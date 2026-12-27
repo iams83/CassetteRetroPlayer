@@ -6,14 +6,14 @@ This branch (`main_rust`) implements **Cassette Retro Player** in pure Rust with
 
 ## Features
 
-- **Native multi-format playback:** MP3, FLAC, Ogg Vorbis, Opus, M4A/AAC, ALAC, WAV, AIFF — decoded natively in Rust with instant seeking and zero external subprocesses.
+- **Native multi-format playback (+ optional `ffmpeg` fallback):** MP3, FLAC, Ogg Vorbis, M4A/AAC, ALAC, WAV, AIFF decoded natively in pure Rust with instant seeking — plus seamless fallback to `ffmpeg`/`ffprobe` (if present on `PATH`) for Opus, WMA, APE, WavPack, Musepack, and HE-AAC.
 - **GPU-accelerated 3D cassettes (`wgpu`):** 5 physical beveled shell architectures (`STANDARD`, `WIDE_WINDOW`, `OVAL_WINDOW`, `CRYSTAL_CLEAR`, `SMOKED_CLEAR`), 12 label designs baked to RGBA textures (`tiny-skia` + `cosmic-text`), spinning toothed spools & bottom guide rollers, dynamic wound magnetic tape packs & running tape ribbon, 180° left-to-right 3D flip animation, interactive 3D orbit editor, and Wavefront `.obj` / `.mtl` export.
 - **Brushed-metal front tape deck:** Dual warm-backlit glass analog VU meters with needle physics & peak LEDs, 3-digit mechanical tape counter with `RESET` and `MEM` (*memory stop*), elapsed & remaining time, `AUTO REV` (`OFF` / `ONCE` / `LOOP`), Track Search (`|<<` / `>>|`), vertical volume fader, and tactile transport keys.
 - **Cassette case view (`I` / `LIST`):** Opened jewel-case inlay card with clickable Side A & Side B tracklists.
 - **Global search (`Ctrl+F`):** Accent-insensitive instant search across artist, title, album, filename, and cassette name.
 - **Scrollable shelf & playlists:** `Ctrl` + mouse wheel column adjustment (2–10), native drag & drop of audio files and `.m3u` / `.m3u8` playlists (including paired `... Side A / Side B` playlists).
 - **Missing files relocator:** Relinks moved or converted audio files across all cassettes.
-- **EBU R 128 loudness levelling & Recording (`REC`):** Background pure-Rust loudness scan with disk cache; native audio recording via `cpal`.
+- **EBU R 128 loudness levelling & Recording (`REC`):** Background pure-Rust loudness scan with disk cache; native system audio loopback (WASAPI loopback on Windows) and microphone recording via `cpal` (auto-transcodes to lossless FLAC if `ffmpeg` is available, else lossless WAV).
 - **OS Media Keys:** Native Windows SMTC, macOS Now Playing, and Linux MPRIS via `souvlaki`.
 
 ## Build and Run
@@ -56,7 +56,6 @@ cassette-retro-player --help
 - `--record-folder <PATH>` (`CASSETTE_RECORD_FOLDER`)
 - `--record-max-minutes <N>` (`CASSETTE_RECORD_MAXMINUTES`)
 - `--no-media-keys`
-- `--tapemachine <DIR>` (`CASSETTE_TAPEMACHINE`)
 - `--silent`
 
 ## Documentation

@@ -6,6 +6,6 @@ pub mod track;
 
 pub use cassette::Cassette;
 pub use design::{CassetteDesign, CassetteDesignModel, LabelShape, RgbColor, ShellStyle};
-pub use settings::{AutoReverse, CassetteLibrary, DeckSettings, TapeType, TransportStatus};
+pub use settings::{AutoReverse, CassetteLibrary, DeckSettings, TransportStatus};
 pub use side::{CassetteSide, Side};
 pub use track::{BLANK_FRAME_SECONDS, FRAME_SAMPLES, Track, TrackMetadata};

@@ -1,4 +1,6 @@
-use cosmic_text::{Attrs, Buffer, Color as CtColor, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
+use cosmic_text::{
+    Attrs, Buffer, Color as CtColor, Family, FontSystem, Metrics, Shaping, SwashCache, Weight, Wrap,
+};
 use crp_core::model::{CassetteDesign, CassetteDesignModel, CassetteSide, LabelShape, RgbColor};
 use std::collections::BTreeSet;
 use tiny_skia::{
@@ -246,15 +248,80 @@ impl LabelBaker {
             );
         }
         if !side.body_text.trim().is_empty() {
-            let truncated = truncate_chars(side.body_text.trim(), 78);
-            self.draw_text_centered(
+            self.draw_text_wrapped_centered(
                 pixmap,
                 wf * 0.50,
-                body_y + 12.0,
-                &truncated,
-                14.5,
-                false,
+                body_y + 2.0,
+                side.body_text.trim(),
+                13.5,
+                2,
+                wf - 64.0,
                 &design.body_text_font_family,
+                color,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_text_wrapped_centered(
+        &mut self,
+        pixmap: &mut Pixmap,
+        cx: f32,
+        top_y: f32,
+        text: &str,
+        font_size: f32,
+        max_lines: usize,
+        max_w: f32,
+        family: &str,
+        color: RgbColor,
+    ) {
+        if text.is_empty() || max_lines == 0 {
+            return;
+        }
+        let line_h = font_size * 1.32;
+        let metrics = Metrics::new(font_size, line_h);
+        let mut buffer = Buffer::new(&mut self.font_system, metrics);
+        buffer.set_wrap(&mut self.font_system, Wrap::WordOrGlyph);
+        buffer.set_size(&mut self.font_system, Some(max_w.max(80.0)), None);
+
+        let fam = if family.trim().is_empty() {
+            Family::SansSerif
+        } else {
+            Family::Name(family.trim())
+        };
+        let attrs = Attrs::new().family(fam);
+        buffer.set_text(&mut self.font_system, text, attrs, Shaping::Advanced);
+        buffer.shape_until_scroll(&mut self.font_system, false);
+
+        // Extract up to `max_lines` wrapped lines so each line can be individually centered cleanly
+        let runs: Vec<String> = buffer
+            .layout_runs()
+            .map(|r| {
+                let mut s = String::new();
+                for g in r.glyphs {
+                    if let Some(sub) = r.text.get(g.start..g.end) {
+                        s.push_str(sub);
+                    }
+                }
+                s.trim().to_string()
+            })
+            .filter(|s| !s.is_empty())
+            .collect();
+
+        let overflowed = runs.len() > max_lines;
+        for (i, line) in runs.into_iter().take(max_lines).enumerate() {
+            let mut rendered = line;
+            if overflowed && i + 1 == max_lines {
+                rendered = format!("{}...", rendered.trim_end_matches('.'));
+            }
+            self.draw_text_centered(
+                pixmap,
+                cx,
+                top_y + i as f32 * line_h + font_size * 0.55,
+                &rendered,
+                font_size,
+                false,
+                family,
                 color,
             );
         }
@@ -347,16 +414,6 @@ pub fn bake_window_glass_texture() -> RgbaBitmap {
         fill_rect(&mut pixmap, x - tw * 0.5, h as f32 - 16.0 - th, tw, th, tick_col);
     }
     pixmap_to_straight_rgba(&pixmap)
-}
-
-fn truncate_chars(s: &str, max_chars: usize) -> String {
-    if s.chars().count() <= max_chars {
-        s.to_string()
-    } else {
-        let mut out: String = s.chars().take(max_chars.saturating_sub(3)).collect();
-        out.push_str("...");
-        out
-    }
 }
 
 fn skia_color(c: RgbColor, a: u8) -> Color {

@@ -1,3 +1,4 @@
+use crate::ffmpeg::FfmpegPipeDecoder;
 use std::fs::File;
 use std::path::Path;
 use symphonia::core::audio::SampleBuffer;
@@ -9,8 +10,45 @@ use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 use symphonia::core::units::Time;
 
-/// Streaming audio decoder producing interleaved stereo `f32` frames at `target_rate`.
-pub struct StreamDecoder {
+/// Unified streaming audio decoder: native `Symphonia` first (zero subprocesses),
+/// with seamless fallback to `ffmpeg` pipe for Opus, WMA, APE, WavPack, MPC, HE-AAC, etc.
+pub enum StreamDecoder {
+    Native(Box<NativeSymphoniaDecoder>),
+    Ffmpeg(Box<FfmpegPipeDecoder>),
+}
+
+impl StreamDecoder {
+    pub fn open(path: &Path, start_seconds: f64, target_rate: u32) -> Result<Self, String> {
+        match NativeSymphoniaDecoder::open(path, start_seconds, target_rate) {
+            Ok(native) => Ok(Self::Native(Box::new(native))),
+            Err(native_err) => {
+                match FfmpegPipeDecoder::open(path, start_seconds, target_rate) {
+                    Ok(ff) => {
+                        tracing::info!("Decoding {} via ffmpeg fallback", path.display());
+                        Ok(Self::Ffmpeg(Box::new(ff)))
+                    }
+                    Err(ff_err) => Err(format!("{native_err} ({ff_err})")),
+                }
+            }
+        }
+    }
+
+    pub fn position_seconds(&self) -> f64 {
+        match self {
+            Self::Native(n) => n.position_seconds(),
+            Self::Ffmpeg(f) => f.position_seconds(),
+        }
+    }
+
+    pub fn next_stereo_chunk(&mut self, out: &mut Vec<f32>) -> Result<bool, String> {
+        match self {
+            Self::Native(n) => n.next_stereo_chunk(out),
+            Self::Ffmpeg(f) => f.next_stereo_chunk(out),
+        }
+    }
+}
+
+pub struct NativeSymphoniaDecoder {
     format: Box<dyn FormatReader>,
     decoder: Box<dyn Decoder>,
     track_id: u32,
@@ -18,15 +56,13 @@ pub struct StreamDecoder {
     target_rate: u32,
     src_channels: usize,
     sample_buf: Option<SampleBuffer<f32>>,
-    /// Resampler fractional position + previous frame for linear interpolation.
     resample_pos: f64,
     prev_l: f32,
     prev_r: f32,
-    /// Total source frames decoded (for accurate tape progress reporting).
     pub decoded_src_samples: u64,
 }
 
-impl StreamDecoder {
+impl NativeSymphoniaDecoder {
     pub fn open(path: &Path, start_seconds: f64, target_rate: u32) -> Result<Self, String> {
         let file = File::open(path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
         let mss = MediaSourceStream::new(Box::new(file), Default::default());
@@ -61,7 +97,7 @@ impl StreamDecoder {
 
         let mut decoder = symphonia::default::get_codecs()
             .make(&track.codec_params, &DecoderOptions::default())
-            .map_err(|e| format!("No codec for {}: {e}", path.display()))?;
+            .map_err(|e| format!("No native codec for {}: {e}", path.display()))?;
 
         let mut decoded_src_samples = 0u64;
         if start_seconds > 0.05 {
@@ -99,8 +135,6 @@ impl StreamDecoder {
         self.decoded_src_samples as f64 / self.src_rate.max(1) as f64
     }
 
-    /// Decodes the next packet and appends stereo interleaved `f32` samples at `target_rate` into `out`.
-    /// Returns `Ok(true)` if more packets may follow, `Ok(false)` at EOF.
     pub fn next_stereo_chunk(&mut self, out: &mut Vec<f32>) -> Result<bool, String> {
         loop {
             let packet = match self.format.next_packet() {
@@ -184,7 +218,7 @@ impl StreamDecoder {
     }
 }
 
-/// Subtle warm analog tape hiss generator for blank tape segments (no MP3 decode needed).
+/// Subtle warm analog tape hiss generator for blank tape segments (zero allocations).
 pub struct BlankTapeGenerator {
     state: u64,
     lp_l: f32,
@@ -229,7 +263,6 @@ impl BlankTapeGenerator {
         for _ in 0..n {
             let wl = self.next_white();
             let wr = self.next_white();
-            // Gentle brown-tinted tape hiss (~ -46 dBFS)
             self.lp_l += 0.06 * (wl - self.lp_l);
             self.lp_r += 0.06 * (wr - self.lp_r);
             out.push(self.lp_l * 0.015);

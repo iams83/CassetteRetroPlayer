@@ -37,43 +37,12 @@ impl AutoReverse {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum TapeType {
-    #[default]
-    Conf,
-    I,
-    II,
-    IV,
-}
-
-impl TapeType {
-    pub fn next(self) -> Self {
-        match self {
-            Self::Conf => Self::I,
-            Self::I => Self::II,
-            Self::II => Self::IV,
-            Self::IV => Self::Conf,
-        }
-    }
-
-    pub fn short_label(self) -> &'static str {
-        match self {
-            Self::Conf => "CONF",
-            Self::I => "I",
-            Self::II => "II",
-            Self::IV => "IV",
-        }
-    }
-}
-
 /// Persisted user switches and preferences (replaces Java's `DeckSettings` + `Preferences`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DeckSettings {
     pub auto_reverse: AutoReverse,
-    pub tape_type: TapeType,
     pub mechanic_sounds: bool,
-    pub dolby: bool,
     pub levelling: bool,
     pub memory_stop: bool,
     pub record_microphone: bool,
@@ -87,9 +56,7 @@ impl Default for DeckSettings {
     fn default() -> Self {
         Self {
             auto_reverse: AutoReverse::Off,
-            tape_type: TapeType::Conf,
             mechanic_sounds: true,
-            dolby: true,
             levelling: true,
             memory_stop: false,
             record_microphone: false,
