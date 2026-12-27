@@ -1033,7 +1033,11 @@ impl eframe::App for CassetteRetroApp {
         // Bottom DeckPanel visible in Player view
         if matches!(self.view, ActiveView::Player) {
             egui::TopBottomPanel::bottom("deck_front_panel")
-                .frame(egui::Frame::new().fill(Color32::from_rgb(20, 21, 25)).inner_margin(4.0))
+                .frame(
+                    egui::Frame::new()
+                        .fill(Color32::from_rgb(20, 21, 25))
+                        .inner_margin(egui::Margin::symmetric(8, 6)),
+                )
                 .show(ctx, |ui| {
                     let actions = show_deck_panel(
                         ui,
@@ -1200,8 +1204,9 @@ impl eframe::App for CassetteRetroApp {
                         };
 
                         let dpr = ctx.pixels_per_point();
-                        let w = (rect.width() * dpr).round() as u32;
-                        let h = (rect.height() * dpr).round() as u32;
+                        let inner_rect = rect.shrink(10.0);
+                        let w = (inner_rect.width().max(64.0) * dpr).round() as u32;
+                        let h = (inner_rect.height().max(48.0) * dpr).round() as u32;
 
                         if let Some(gpu) = self.gpu.as_mut() {
                             let tex_id = gpu.render_player_view(
@@ -1214,16 +1219,17 @@ impl eframe::App for CassetteRetroApp {
                                 0.0,
                                 spool_angle,
                             );
-                            // Contact shadow
-                            ui.painter().image(
+                            // Contact shadow cleanly clipped inside deck well
+                            let well_painter = ui.painter().with_clip_rect(rect.shrink(3.0));
+                            well_painter.image(
                                 tex_id,
-                                rect.translate(Vec2::new(6.0, 8.0)),
+                                inner_rect.translate(Vec2::new(6.0, 8.0)),
                                 Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                                 Color32::from_rgba_unmultiplied(0, 0, 0, 95),
                             );
-                            ui.painter().image(
+                            well_painter.image(
                                 tex_id,
-                                rect,
+                                inner_rect,
                                 Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                                 Color32::WHITE,
                             );

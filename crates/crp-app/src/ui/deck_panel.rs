@@ -135,10 +135,10 @@ pub fn show_deck_panel(
     let panel_w = REF_W * scale;
     let panel_h = REF_H * scale;
 
-    let (outer_rect, _) = ui.allocate_exact_size(Vec2::new(avail_w, panel_h + 6.0), Sense::hover());
+    let (outer_rect, _) = ui.allocate_exact_size(Vec2::new(avail_w, panel_h + 10.0), Sense::hover());
     let origin = Pos2::new(
         outer_rect.center().x - panel_w * 0.5,
-        outer_rect.top() + 3.0,
+        outer_rect.top() + 5.0,
     );
     let rect = Rect::from_min_size(origin, Vec2::new(panel_w, panel_h));
     let p = ui.painter().clone();
@@ -268,7 +268,7 @@ pub fn show_deck_panel(
     } else {
         ("--:--".to_string(), "---:--".to_string())
     };
-    let time_rect = to_rect(26.0, 72.0, 158.0, 42.0);
+    let time_rect = to_rect(24.0, 72.0, 160.0, 44.0);
     p.rect_filled(time_rect, CornerRadius::same(3), Color32::from_rgb(13, 16, 18));
     p.text(
         Pos2::new(time_rect.left() + 8.0 * scale, time_rect.center().y - 8.0 * scale),
@@ -370,19 +370,20 @@ pub fn show_deck_panel(
         badge_col,
     );
 
-    let text_x = disp_rect.left() + 74.0 * scale;
-    p.text(
+    let text_x = disp_rect.left() + 72.0 * scale;
+    let disp_clip = p.with_clip_rect(disp_rect.shrink(4.0 * scale));
+    disp_clip.text(
         Pos2::new(text_x, disp_rect.top() + 17.0 * scale),
         Align2::LEFT_CENTER,
-        truncate_display(&line1, 38),
-        FontId::proportional(14.0 * scale),
+        truncate_display(&line1, 36),
+        FontId::proportional(13.5 * scale),
         if recording { Color32::from_rgb(255, 110, 110) } else { Color32::from_rgb(255, 198, 92) },
     );
-    p.text(
+    disp_clip.text(
         Pos2::new(text_x, disp_rect.top() + 39.0 * scale),
         Align2::LEFT_CENTER,
-        truncate_display(&line2, 46),
-        FontId::proportional(11.5 * scale),
+        truncate_display(&line2, 44),
+        FontId::proportional(11.0 * scale),
         Color32::from_rgb(160, 172, 184),
     );
 
@@ -493,11 +494,14 @@ fn paint_vu_meter(p: &egui::Painter, rect: Rect, ch: usize, needle_val: f32, pea
     p.rect_filled(face, CornerRadius::same(3), Color32::from_rgb(18, 20, 25));
     p.rect_stroke(face, CornerRadius::same(3), Stroke::new(0.8_f32, Color32::from_rgb(42, 46, 54)), StrokeKind::Inside);
 
-    let pivot = Pos2::new(face.center().x, face.bottom() + 26.0 * scale);
-    let radius = face.height() * 0.98;
-    // Arc from -42 deg (left, -20 VU) to +42 deg (right, +3 VU)
-    let a_min = -42.0f32.to_radians();
-    let a_max = 42.0f32.to_radians();
+    // Clip all interior graphics strictly within the meter face
+    let clipped = p.with_clip_rect(face.shrink(1.5 * scale));
+
+    // Geometry tuned so arc, ticks, and "-20" .. "+3" labels sit cleanly inside face with >= 9px side margin
+    let pivot = Pos2::new(face.center().x, face.bottom() + 20.0 * scale);
+    let radius = face.height() * 0.78;
+    let a_min = -35.0f32.to_radians();
+    let a_max = 35.0f32.to_radians();
     let zero_vu_t = 0.76f32;
 
     let light_scale = Color32::from_rgb(222, 228, 238);
@@ -513,11 +517,11 @@ fn paint_vu_meter(p: &egui::Painter, rect: Rect, ch: usize, needle_val: f32, pea
         let pt0 = Pos2::new(pivot.x + radius * a0.sin(), pivot.y - radius * a0.cos());
         let pt1 = Pos2::new(pivot.x + radius * a1.sin(), pivot.y - radius * a1.cos());
         let col = if t0 >= zero_vu_t { red_scale } else { light_scale };
-        let w = if t0 >= zero_vu_t { 2.4 * scale } else { 1.4 * scale };
-        p.line_segment([pt0, pt1], Stroke::new(w, col));
+        let w = if t0 >= zero_vu_t { 2.3 * scale } else { 1.35 * scale };
+        clipped.line_segment([pt0, pt1], Stroke::new(w, col));
     }
 
-    // Major ticks & light labels
+    // Major ticks & light labels well inside left/right bounds
     let ticks: &[(f32, &str, bool)] = &[
         (0.0, "-20", false),
         (0.26, "-10", false),
@@ -528,42 +532,40 @@ fn paint_vu_meter(p: &egui::Painter, rect: Rect, ch: usize, needle_val: f32, pea
     ];
     for &(t, lbl, red) in ticks {
         let a = a_min + (a_max - a_min) * t;
-        let p_in = Pos2::new(pivot.x + (radius - 6.0 * scale) * a.sin(), pivot.y - (radius - 6.0 * scale) * a.cos());
-        let p_out = Pos2::new(pivot.x + (radius + 4.0 * scale) * a.sin(), pivot.y - (radius + 4.0 * scale) * a.cos());
+        let p_in = Pos2::new(pivot.x + (radius - 5.0 * scale) * a.sin(), pivot.y - (radius - 5.0 * scale) * a.cos());
+        let p_out = Pos2::new(pivot.x + (radius + 3.5 * scale) * a.sin(), pivot.y - (radius + 3.5 * scale) * a.cos());
         let col = if red { red_scale } else { light_scale };
-        p.line_segment([p_in, p_out], Stroke::new(1.3 * scale, col));
-        let p_txt = Pos2::new(pivot.x + (radius + 14.0 * scale) * a.sin(), pivot.y - (radius + 14.0 * scale) * a.cos());
-        p.text(p_txt, Align2::CENTER_CENTER, lbl, FontId::proportional(8.8 * scale), col);
+        clipped.line_segment([p_in, p_out], Stroke::new(1.25 * scale, col));
+        let p_txt = Pos2::new(pivot.x + (radius + 11.5 * scale) * a.sin(), pivot.y - (radius + 11.5 * scale) * a.cos());
+        clipped.text(p_txt, Align2::CENTER_CENTER, lbl, FontId::proportional(8.2 * scale), col);
     }
 
-    // Channel label ("VU L" / "VU R") in bright light text
-    p.text(
-        Pos2::new(face.center().x, face.center().y + 12.0 * scale),
+    // Channel label ("VU L" / "VU R") cleanly positioned in lower center
+    clipped.text(
+        Pos2::new(face.center().x, face.bottom() - 22.0 * scale),
         Align2::CENTER_CENTER,
         if ch == 0 { "VU  L" } else { "VU  R" },
-        FontId::proportional(11.5 * scale),
+        FontId::proportional(11.0 * scale),
         Color32::from_rgb(214, 220, 232),
     );
 
     // Peak LED in upper right corner
-    let led_pos = Pos2::new(face.right() - 12.0 * scale, face.top() + 11.0 * scale);
+    let led_pos = Pos2::new(face.right() - 11.0 * scale, face.top() + 10.0 * scale);
     let led_col = if peak {
         Color32::from_rgb(255, 62, 62)
     } else {
         Color32::from_rgb(56, 28, 30)
     };
-    p.circle_filled(led_pos, 4.0 * scale, led_col);
+    clipped.circle_filled(led_pos, 3.8 * scale, led_col);
     if peak {
-        p.circle_filled(led_pos, 7.5 * scale, Color32::from_rgba_unmultiplied(255, 62, 62, 85));
+        clipped.circle_filled(led_pos, 7.0 * scale, Color32::from_rgba_unmultiplied(255, 62, 62, 85));
     }
 
-    // Luminous warm-amber needle clipped inside dark face
+    // Luminous warm-amber needle
     let norm = (needle_val / 1.28).clamp(0.0, 1.0);
     let angle = a_min + (a_max - a_min) * norm;
-    let tip = Pos2::new(pivot.x + (radius + 3.0 * scale) * angle.sin(), pivot.y - (radius + 3.0 * scale) * angle.cos());
-    let base_pt = Pos2::new(pivot.x + (radius * 0.28) * angle.sin(), pivot.y - (radius * 0.28) * angle.cos());
-    let clipped = p.with_clip_rect(face);
-    // Subtle glow behind needle + crisp bright needle
+    let tip = Pos2::new(pivot.x + (radius + 2.0 * scale) * angle.sin(), pivot.y - (radius + 2.0 * scale) * angle.cos());
+    let base_pt = Pos2::new(pivot.x + (radius * 0.25) * angle.sin(), pivot.y - (radius * 0.25) * angle.cos());
     clipped.line_segment(
         [base_pt, tip],
         Stroke::new(4.0 * scale, Color32::from_rgba_unmultiplied(255, 176, 48, 42)),
@@ -576,16 +578,16 @@ fn paint_vu_meter(p: &egui::Painter, rect: Rect, ch: usize, needle_val: f32, pea
     // Subtle specular glass highlight across top of VU meter
     let sheen = Rect::from_min_max(
         face.min,
-        Pos2::new(face.right(), face.top() + face.height() * 0.22),
+        Pos2::new(face.right(), face.top() + face.height() * 0.20),
     );
-    p.rect_filled(sheen, CornerRadius::same(2), Color32::from_rgba_unmultiplied(255, 255, 255, 14));
+    clipped.rect_filled(sheen, CornerRadius::same(2), Color32::from_rgba_unmultiplied(255, 255, 255, 12));
 }
 
 fn paint_volume_fader(ui: &mut Ui, rect: Rect, volume: u8, scale: f32) -> Option<u8> {
     let resp = ui.allocate_rect(rect, Sense::click_and_drag());
     let mut new_vol = None;
-    let track_top = rect.top() + 24.0 * scale;
-    let track_bot = rect.bottom() - 18.0 * scale;
+    let track_top = rect.top() + 26.0 * scale;
+    let track_bot = rect.bottom() - 22.0 * scale;
 
     if resp.dragged() || resp.clicked() {
         if let Some(pos) = resp.interact_pointer_pos() {
@@ -631,7 +633,7 @@ fn paint_volume_fader(ui: &mut Ui, rect: Rect, volume: u8, scale: f32) -> Option
     let knob_y = track_bot - v * (track_bot - track_top);
     let knob = Rect::from_center_size(
         Pos2::new(rect.center().x, knob_y),
-        Vec2::new(30.0 * scale, 13.0 * scale),
+        Vec2::new(30.0 * scale, 11.5 * scale),
     );
     p.rect_filled(knob, CornerRadius::same(2), Color32::from_rgb(150, 156, 166));
     p.rect_stroke(knob, CornerRadius::same(2), Stroke::new(1.0_f32, Color32::from_rgb(42, 45, 52)), StrokeKind::Inside);

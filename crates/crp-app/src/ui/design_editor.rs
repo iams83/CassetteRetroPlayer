@@ -73,7 +73,7 @@ pub fn show_design_editor(
     let preview_h = (avail.y - 12.0).max(220.0);
 
     ui.horizontal_top(|ui| {
-        // Left: Interactive 3D Orbit GPU Preview
+        // Left: Interactive 3D Orbit GPU Preview inside framed well
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(preview_w, preview_h), Sense::click_and_drag());
         if resp.dragged() {
             let delta = resp.drag_delta();
@@ -85,29 +85,44 @@ pub fn show_design_editor(
             editor.pitch = 0.0;
         }
 
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius::same(8),
+            Color32::from_rgb(18, 20, 24),
+        );
+        ui.painter().rect_stroke(
+            rect,
+            egui::CornerRadius::same(8),
+            egui::Stroke::new(1.5_f32, Color32::from_rgb(52, 56, 64)),
+            egui::StrokeKind::Inside,
+        );
+
+        let inner_rect = rect.shrink(10.0);
         let dpr = ui.ctx().pixels_per_point();
         let tex_id = gpu.render_editor_view(
             render_state,
             editor.cassette_index,
             cassette,
-            (preview_w * dpr).round() as u32,
-            (preview_h * dpr).round() as u32,
+            (inner_rect.width().max(64.0) * dpr).round() as u32,
+            (inner_rect.height().max(48.0) * dpr).round() as u32,
             editor.yaw,
             editor.pitch,
         );
         ui.painter().image(
             tex_id,
-            rect,
+            inner_rect,
             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
             Color32::WHITE,
         );
         resp.on_hover_text("Drag to orbit in 3D • Double-click to reset view");
 
-        ui.add_space(8.0);
+        ui.add_space(10.0);
 
-        // Right: Design Properties Panel
-        ui.vertical(|ui| {
-            ui.set_width(controls_w);
+        // Right: Design Properties Panel with clean scroll & margin
+        egui::ScrollArea::vertical()
+            .id_salt("design_props_scroll")
+            .show(ui, |ui| {
+                ui.set_width((controls_w - 8.0).max(200.0));
             egui::Grid::new("design_props_grid")
                 .num_columns(2)
                 .spacing([10.0, 10.0])
