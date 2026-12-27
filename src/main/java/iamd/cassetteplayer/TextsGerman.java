@@ -100,5 +100,6 @@ final class TextsGerman
         m.put("Export 3D OBJ...", "Als 3D-OBJ exportieren...");
         m.put("Exported 3D OBJ (with MTL & textures) to:\n%s\n\nOpen it now?", "3D-OBJ (mit MTL und Texturen) exportiert nach:\n%s\n\nJetzt öffnen?");
         m.put("Volume: drag the fader or scroll the mouse wheel", "Lautstärke: Regler ziehen oder am Mausrad drehen");
+        m.put("Reset 3D view", "3D-Ansicht zurücksetzen");
     }
 }

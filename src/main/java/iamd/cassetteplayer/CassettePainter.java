@@ -300,6 +300,62 @@ public class CassettePainter
     }
 
     /**
+     * Renders the cassette at an arbitrary interactive 3D orientation (yaw/pitch) for the design editor preview.
+     * Uses fast 1x multithreaded rasterization while dragging and crisp 2x SSAA when resting.
+     */
+    public void paintOrbit3D(
+            Graphics2D g2, AffineTransform tx2, Dimension panelSize,
+            CassetteDesignDataModel design, CassetteSide sideA, CassetteSide sideB,
+            float progressSideA, float yawRad, float pitchRad, int rotation, boolean highQuality)
+    {
+        int pw = Math.max(1, panelSize.width);
+        int ph = Math.max(1, panelSize.height);
+
+        Point2D centerScr;
+        float scale;
+        try (ScopedAffineTransform sat = new ScopedAffineTransform(tx2))
+        {
+            tx2.translate(CASSETTE_IMAGE_SIZE.getWidth() / 2.0, 7.0);
+            centerScr = tx2.transform(new Point2D.Double(0, 241.5), null);
+            scale = (float) Math.max(0.05, tx2.getScaleX());
+        }
+
+        // Slightly gentler framing scale (0.88x) so rotating edges stay comfortably inside the preview pane
+        float focal = scale * 0.88f * (SoftwareRenderer3D.CAMERA_Z - CassetteMesh3D.Z_SHELL);
+
+        CassetteMesh3D mesh = ensureMesh(design, sideA, sideB);
+        mesh.updateTapePacks(progressSideA);
+
+        float spoolAngle = (float) (2.0 * Math.PI * rotation / 60.0);
+
+        if (highQuality)
+        {
+            BufferedImage hiImg = SoftwareRenderer3D.renderToImage(
+                    mesh.mesh, pw, ph, (float) centerScr.getX(), (float) centerScr.getY(),
+                    focal, yawRad, pitchRad, spoolAngle, true);
+            g2.drawImage(hiImg, 0, 0, null);
+        }
+        else
+        {
+            if (this.flipBuf == null || this.flipBuf.width != pw || this.flipBuf.height != ph)
+            {
+                this.flipBuf = new SoftwareRenderer3D.RenderBuffer(pw, ph);
+                this.flipImage = new BufferedImage(pw, ph, BufferedImage.TYPE_INT_ARGB);
+            }
+            this.flipBuf.clear();
+            SoftwareRenderer3D.renderStaticOpaque(mesh.mesh, this.flipBuf,
+                    (float) centerScr.getX(), (float) centerScr.getY(), focal, yawRad, pitchRad);
+            SoftwareRenderer3D.renderDynamicAndGlass(mesh.mesh, this.flipBuf,
+                    (float) centerScr.getX(), (float) centerScr.getY(), focal, yawRad, pitchRad, spoolAngle,
+                    0, 0, pw, ph);
+
+            int[] dstPx = ((DataBufferInt) this.flipImage.getRaster().getDataBuffer()).getData();
+            System.arraycopy(this.flipBuf.pixels, 0, dstPx, 0, dstPx.length);
+            g2.drawImage(this.flipImage, 0, 0, null);
+        }
+    }
+
+    /**
      * Exports the exact 3D mesh rendered on screen to Wavefront OBJ + MTL + PNG label textures.
      */
     public void exportObj(

@@ -271,6 +271,14 @@ public class Cassette
                 this.getPhysicalProgressSideA(), outgoingSide, flipProgress, rotation);
     }
 
+    /** Renders the cassette at an arbitrary interactive 3D yaw/pitch angle (for the design editor preview). */
+    public void paintOrbit3D(Graphics2D g2, AffineTransform tx2, Dimension panelSize, float yawRad, float pitchRad, int rotation, boolean highQuality)
+    {
+        this.cassettePainter.paintOrbit3D(g2, tx2, panelSize, this.designDataModel,
+                this.getCassetteSide(Side.A), this.getCassetteSide(Side.B),
+                this.getPhysicalProgressSideA(), yawRad, pitchRad, rotation, highQuality);
+    }
+
     /** Exports the exact 3D mesh rendered on screen to Wavefront OBJ + MTL + PNG label textures. */
     public void exportObj(File objFile, int rotation) throws IOException
     {

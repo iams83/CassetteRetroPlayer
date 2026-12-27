@@ -5,11 +5,13 @@ import iamd.cassetteplayer.Texts;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.Graphics2D;
 import java.awt.GraphicsEnvironment;
 import java.awt.GridLayout;
+import java.awt.Point;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.awt.event.ComponentAdapter;
@@ -30,6 +32,7 @@ import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
+import javax.swing.SwingUtilities;
 import javax.swing.border.Border;
 import javax.swing.border.EmptyBorder;
 import javax.swing.border.TitledBorder;
@@ -87,9 +90,17 @@ public class CassetteDesignEditorWidget extends JPanel
 
     private Cassette currentCassette;
 
+    // Interactive 3D orbit state for the preview cassette
+    private float previewYaw = 0f;
+    private float previewPitch = 0f;
+    private boolean dragging3D = false;
+    private Point lastDragPoint = null;
+
     JPanel cassettePreviewPanel = new GraphicsPanel(PanelMovement.NO, Reverse.NO)
     {
         {
+            this.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+
             this.addComponentListener(new ComponentAdapter()
             {
                 @Override
@@ -111,13 +122,24 @@ public class CassetteDesignEditorWidget extends JPanel
                 }
             });
 
-            MouseAdapter popupTrigger = new MouseAdapter()
+            MouseAdapter mouseHandler = new MouseAdapter()
             {
                 private void maybeShowPopup(MouseEvent e)
                 {
                     if (e.isPopupTrigger() && currentCassette != null)
                     {
+                        dragging3D = false;
+                        lastDragPoint = null;
                         JPopupMenu menu = new JPopupMenu();
+                        JMenuItem resetViewItem = new JMenuItem(Texts.t("Reset 3D view"));
+                        resetViewItem.addActionListener(ev ->
+                        {
+                            previewYaw = currentCassette.getCurrentSide() == Cassette.Side.A ? 0f : (float) Math.PI;
+                            previewPitch = 0f;
+                            repaint();
+                        });
+                        menu.add(resetViewItem);
+                        menu.addSeparator();
                         JMenuItem exportObjItem = new JMenuItem(Texts.t("Export 3D OBJ..."));
                         exportObjItem.addActionListener(ev -> exportCurrentCassetteObj());
                         menu.add(exportObjItem);
@@ -128,23 +150,72 @@ public class CassetteDesignEditorWidget extends JPanel
                 @Override
                 public void mousePressed(MouseEvent e)
                 {
-                    maybeShowPopup(e);
+                    if (e.isPopupTrigger())
+                    {
+                        maybeShowPopup(e);
+                        return;
+                    }
+                    if (SwingUtilities.isLeftMouseButton(e) && currentCassette != null)
+                    {
+                        if (e.getClickCount() == 2)
+                        {
+                            previewYaw = currentCassette.getCurrentSide() == Cassette.Side.A ? 0f : (float) Math.PI;
+                            previewPitch = 0f;
+                            dragging3D = false;
+                            lastDragPoint = null;
+                            repaint();
+                        }
+                        else
+                        {
+                            dragging3D = true;
+                            lastDragPoint = e.getPoint();
+                        }
+                    }
+                }
+
+                @Override
+                public void mouseDragged(MouseEvent e)
+                {
+                    if (dragging3D && lastDragPoint != null && currentCassette != null)
+                    {
+                        int dx = e.getX() - lastDragPoint.x;
+                        int dy = e.getY() - lastDragPoint.y;
+                        lastDragPoint = e.getPoint();
+
+                        previewYaw += dx * 0.011f;
+                        previewPitch = Math.max(-1.15f, Math.min(1.15f, previewPitch + dy * 0.011f));
+                        repaint();
+                    }
                 }
 
                 @Override
                 public void mouseReleased(MouseEvent e)
                 {
-                    maybeShowPopup(e);
+                    if (e.isPopupTrigger())
+                    {
+                        maybeShowPopup(e);
+                        return;
+                    }
+                    if (dragging3D)
+                    {
+                        dragging3D = false;
+                        lastDragPoint = null;
+                        // Re-render once at crisp 2x SSAA after drag ends
+                        repaint();
+                    }
                 }
             };
-            this.addMouseListener(popupTrigger);
+            this.addMouseListener(mouseHandler);
+            this.addMouseMotionListener(mouseHandler);
         }
 
         @Override
         protected void paint(Graphics2D g2, AffineTransform tx2, Dimension size)
         {
+            RetroPainter.paintBackground(g2, size);
+
             if (currentCassette != null)
-                currentCassette.paint(g2, getSize(), tx2, currentCassette.getCurrentSide(), 0);
+                currentCassette.paintOrbit3D(g2, tx2, getSize(), previewYaw, previewPitch, 0, !dragging3D);
         }
     };
 
@@ -296,6 +367,10 @@ public class CassetteDesignEditorWidget extends JPanel
     public void setCassette(Cassette cassette)
     {
         this.currentCassette = cassette;
+        this.previewYaw = cassette.getCurrentSide() == Cassette.Side.A ? 0f : (float) Math.PI;
+        this.previewPitch = 0f;
+        this.dragging3D = false;
+        this.lastDragPoint = null;
         
         CassetteDesignDataModel cassettePainterModel = this.currentCassette.getDesignDataModel();
 
