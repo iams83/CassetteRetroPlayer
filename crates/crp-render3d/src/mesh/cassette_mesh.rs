@@ -700,54 +700,136 @@ fn build_spool(
 }
 
 fn build_tape_pack_cylinder(part: &mut MeshPart, cx: f32, cy: f32, r_inner: f32, r_outer: f32) {
-    if r_outer <= r_inner + 0.5 {
+    let inner = (r_inner - 2.0).max(SPOOL_HOLE_R + 4.0);
+    if r_outer <= inner + 0.2 {
         return;
     }
-    add_hollow_cylinder(part, cx, cy, r_inner, r_outer, -20.5, 20.5, 44);
+    add_hollow_cylinder(part, cx, cy, inner, r_outer, -15.5, 15.5, 44);
 }
 
 fn build_running_tape_ribbon(part: &mut MeshPart, left_r: f32, right_r: f32) {
-    // Tangent path: left spool bottom-left -> left roller -> bottom head path -> right roller -> right spool bottom-right
-    let pts = [
-        [-SPOOL_X - left_r * 0.85, SPOOL_Y - left_r * 0.52],
-        [-ROLLER_X - ROLLER_BARREL_R, ROLLER_Y],
-        [-ROLLER_X, ROLLER_Y - ROLLER_BARREL_R],
-        [0.0, -220.0],
-        [ROLLER_X, ROLLER_Y - ROLLER_BARREL_R],
-        [ROLLER_X + ROLLER_BARREL_R, ROLLER_Y],
-        [SPOOL_X + right_r * 0.85, SPOOL_Y - right_r * 0.52],
-    ];
-    let z0 = -18.5f32;
-    let z1 = 18.5f32;
-    for seg in pts.windows(2) {
-        let (x0, y0) = (seg[0][0], seg[0][1]);
-        let (x1, y1) = (seg[1][0], seg[1][1]);
-        let dx = x1 - x0;
-        let dy = y1 - y0;
-        let len = (dx * dx + dy * dy).sqrt().max(1e-4);
-        let nx = dy / len;
-        let ny = -dx / len;
-        let n = [nx, ny, 0.0];
-        let thick = 2.6;
-        // Front face of ribbon
+    let z_half = 13.5f32;
+    let thick = 3.5f32;
+    let rr = ROLLER_BARREL_R + 0.6;
+
+    // 1. Exact outer-left external tangent: left tape pack (-SPOOL_X, SPOOL_Y, left_r) -> left guide roller (-ROLLER_X, ROLLER_Y, rr)
+    let dx_l = (-ROLLER_X - (-SPOOL_X)) as f64;
+    let dy_l = (ROLLER_Y - SPOOL_Y) as f64;
+    let dist_l = dx_l.hypot(dy_l).max(1e-4);
+    let theta_l = dy_l.atan2(dx_l);
+    let alpha_l = (((left_r - rr) as f64) / dist_l).clamp(-1.0, 1.0).acos();
+    let norm_angle_l = theta_l - alpha_l;
+
+    // 2. Exact outer-right external tangent: right tape pack (+SPOOL_X, SPOOL_Y, right_r) -> right guide roller (+ROLLER_X, ROLLER_Y, rr)
+    let dx_r = (ROLLER_X - SPOOL_X) as f64;
+    let dy_r = (ROLLER_Y - SPOOL_Y) as f64;
+    let dist_r = dx_r.hypot(dy_r).max(1e-4);
+    let theta_r = dy_r.atan2(dx_r);
+    let alpha_r = (((right_r - rr) as f64) / dist_r).clamp(-1.0, 1.0).acos();
+    let norm_angle_r = theta_r + alpha_r;
+
+    let mut pts: Vec<[f32; 2]> = Vec::with_capacity(32);
+
+    // Exact tangent departure point on left tape pack
+    pts.push([
+        -SPOOL_X + left_r * norm_angle_l.cos() as f32,
+        SPOOL_Y + left_r * norm_angle_l.sin() as f32,
+    ]);
+
+    // Wrap smoothly around the outer-bottom of the left guide roller: norm_angle_l -> -PI/2
+    let start_l = norm_angle_l;
+    let mut end_l = -std::f64::consts::FRAC_PI_2;
+    while end_l <= start_l {
+        end_l += std::f64::consts::TAU;
+    }
+    let arc_steps = 10usize;
+    for i in 0..=arc_steps {
+        let a = start_l + (end_l - start_l) * (i as f64 / arc_steps as f64);
+        pts.push([
+            -ROLLER_X + rr * a.cos() as f32,
+            ROLLER_Y + rr * a.sin() as f32,
+        ]);
+    }
+
+    // Bottom horizontal run tangent to both guide rollers -> wrap around right roller: -PI/2 -> norm_angle_r
+    let start_r = -std::f64::consts::FRAC_PI_2;
+    let mut end_r = norm_angle_r;
+    while end_r <= start_r {
+        end_r += std::f64::consts::TAU;
+    }
+    for i in 0..=arc_steps {
+        let a = start_r + (end_r - start_r) * (i as f64 / arc_steps as f64);
+        pts.push([
+            ROLLER_X + rr * a.cos() as f32,
+            ROLLER_Y + rr * a.sin() as f32,
+        ]);
+    }
+
+    // Exact tangent arrival point on right tape pack
+    pts.push([
+        SPOOL_X + right_r * norm_angle_r.cos() as f32,
+        SPOOL_Y + right_r * norm_angle_r.sin() as f32,
+    ]);
+
+    // Extrude continuous polyline into a solid 3D ribbon strip
+    let n = pts.len();
+    let mut inner_side = vec![[0.0f32; 2]; n];
+    let mut outer_side = vec![[0.0f32; 2]; n];
+
+    for i in 0..n {
+        let prev = pts[i.saturating_sub(1)];
+        let curr = pts[i];
+        let next = pts[(i + 1).min(n - 1)];
+        let tx = next[0] - prev[0];
+        let ty = next[1] - prev[1];
+        let t_len = (tx * tx + ty * ty).sqrt();
+        let (tx, ty) = if t_len < 1e-5 {
+            (1.0, 0.0)
+        } else {
+            (tx / t_len, ty / t_len)
+        };
+        // Outward normal to the right of travel direction (downward along bottom run, outward along flanks)
+        let nx = ty;
+        let ny = -tx;
+        inner_side[i] = [curr[0] - nx * (thick * 0.35), curr[1] - ny * (thick * 0.35)];
+        outer_side[i] = [curr[0] + nx * (thick * 0.65), curr[1] + ny * (thick * 0.65)];
+    }
+
+    for i in 0..(n - 1) {
+        let [ix0, iy0] = inner_side[i];
+        let [ix1, iy1] = inner_side[i + 1];
+        let [ox0, oy0] = outer_side[i];
+        let [ox1, oy1] = outer_side[i + 1];
+
+        // Front edge (+Z)
         part.add_quad(
-            Vertex3D::new([x0, y0, z0], n, [0.0, 0.0]),
-            Vertex3D::new([x1, y1, z0], n, [1.0, 0.0]),
-            Vertex3D::new([x1, y1, z1], n, [1.0, 1.0]),
-            Vertex3D::new([x0, y0, z1], n, [0.0, 1.0]),
+            Vertex3D::new([ix0, iy0, z_half], [0.0, 0.0, 1.0], [0.0, 0.0]),
+            Vertex3D::new([ox0, oy0, z_half], [0.0, 0.0, 1.0], [1.0, 0.0]),
+            Vertex3D::new([ox1, oy1, z_half], [0.0, 0.0, 1.0], [1.0, 1.0]),
+            Vertex3D::new([ix1, iy1, z_half], [0.0, 0.0, 1.0], [0.0, 1.0]),
         );
-        // Edge visible from +Z/-Z
+        // Back edge (-Z)
         part.add_quad(
-            Vertex3D::new([x0, y0, z1], [0.0, 0.0, 1.0], [0.0, 0.0]),
-            Vertex3D::new([x1, y1, z1], [0.0, 0.0, 1.0], [1.0, 0.0]),
-            Vertex3D::new([x1 - nx * thick, y1 - ny * thick, z1], [0.0, 0.0, 1.0], [1.0, 1.0]),
-            Vertex3D::new([x0 - nx * thick, y0 - ny * thick, z1], [0.0, 0.0, 1.0], [0.0, 1.0]),
+            Vertex3D::new([ix0, iy0, -z_half], [0.0, 0.0, -1.0], [0.0, 0.0]),
+            Vertex3D::new([ix1, iy1, -z_half], [0.0, 0.0, -1.0], [0.0, 1.0]),
+            Vertex3D::new([ox1, oy1, -z_half], [0.0, 0.0, -1.0], [1.0, 1.0]),
+            Vertex3D::new([ox0, oy0, -z_half], [0.0, 0.0, -1.0], [1.0, 0.0]),
         );
+        // Outer broad face of magnetic tape
+        let out_n = Vec3::new(oy1 - oy0, -(ox1 - ox0), 0.0).normalize_or_zero().to_array();
         part.add_quad(
-            Vertex3D::new([x0, y0, z0], [0.0, 0.0, -1.0], [0.0, 0.0]),
-            Vertex3D::new([x0 - nx * thick, y0 - ny * thick, z0], [0.0, 0.0, -1.0], [0.0, 1.0]),
-            Vertex3D::new([x1 - nx * thick, y1 - ny * thick, z0], [0.0, 0.0, -1.0], [1.0, 1.0]),
-            Vertex3D::new([x1, y1, z0], [0.0, 0.0, -1.0], [1.0, 0.0]),
+            Vertex3D::new([ox0, oy0, z_half], out_n, [0.0, 0.0]),
+            Vertex3D::new([ox0, oy0, -z_half], out_n, [0.0, 1.0]),
+            Vertex3D::new([ox1, oy1, -z_half], out_n, [1.0, 1.0]),
+            Vertex3D::new([ox1, oy1, z_half], out_n, [1.0, 0.0]),
+        );
+        // Inner broad face of magnetic tape
+        let in_n = [-out_n[0], -out_n[1], 0.0];
+        part.add_quad(
+            Vertex3D::new([ix0, iy0, -z_half], in_n, [0.0, 1.0]),
+            Vertex3D::new([ix0, iy0, z_half], in_n, [0.0, 0.0]),
+            Vertex3D::new([ix1, iy1, z_half], in_n, [1.0, 0.0]),
+            Vertex3D::new([ix1, iy1, -z_half], in_n, [1.0, 1.0]),
         );
     }
 }
