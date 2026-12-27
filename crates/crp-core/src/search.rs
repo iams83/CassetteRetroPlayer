@@ -51,6 +51,42 @@ pub fn fold_text(input: &str) -> String {
     out
 }
 
+/// Returns true if `query` is empty or at least one audio track on either side of `cassette`
+/// matches every whitespace-separated word (accent- and case-insensitive).
+pub fn cassette_matches_query(cassette: &Cassette, query: &str) -> bool {
+    let words: Vec<String> = fold_text(query)
+        .split_whitespace()
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect();
+    if words.is_empty() {
+        return true;
+    }
+
+    let cassette_name = cassette.display_name();
+    for side_id in Side::BOTH {
+        for meta in cassette.side(side_id).audio_tracks() {
+            let stem = meta
+                .file
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("");
+            let haystack = fold_text(&format!(
+                "{} {} {} {} {}",
+                meta.artist.trim(),
+                meta.title.trim(),
+                meta.album.trim(),
+                stem,
+                cassette_name
+            ));
+            if words.iter().all(|w| haystack.contains(w.as_str())) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Searches all cassettes in memory; every whitespace-separated word must match artist, title,
 /// album, file stem, or cassette name.
 pub fn find_tracks(cassettes: &[Cassette], query: &str, limit: usize) -> Vec<SearchHit> {

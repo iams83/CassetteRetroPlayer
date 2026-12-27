@@ -80,6 +80,8 @@ pub struct CassetteRetroApp {
     search_modal: SearchModalState,
     status_banner: Option<(String, Instant)>,
     missing_count: usize,
+    shelf_filter: String,
+    focus_shelf_filter: bool,
     content_editor_pointer_side: Option<Side>,
     obj_export_dialog: Option<PathBuf>,
 }
@@ -166,6 +168,8 @@ impl CassetteRetroApp {
             search_modal: SearchModalState::default(),
             status_banner,
             missing_count,
+            shelf_filter: String::new(),
+            focus_shelf_filter: false,
             content_editor_pointer_side: None,
             obj_export_dialog: None,
         }
@@ -967,14 +971,28 @@ impl CassetteRetroApp {
     }
 
     fn handle_keyboard_shortcuts(&mut self, ctx: &Context) {
-        if self.search_modal.open || ctx.wants_keyboard_input() {
+        if self.search_modal.open {
             return;
         }
-        ctx.input(|i| {
-            if i.modifiers.ctrl && i.key_pressed(Key::F) {
+        // Ctrl+F works even while editing text: focuses the live shelf filter in Library, or opens modal in Player
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::F)) {
+            if matches!(self.view, ActiveView::Library) {
+                self.focus_shelf_filter = true;
+            } else {
                 self.search_modal.open();
             }
-        });
+            return;
+        }
+        if matches!(self.view, ActiveView::Library)
+            && !self.shelf_filter.is_empty()
+            && ctx.input(|i| i.key_pressed(Key::Escape))
+        {
+            self.shelf_filter.clear();
+            return;
+        }
+        if ctx.wants_keyboard_input() {
+            return;
+        }
         if !matches!(self.view, ActiveView::Player) {
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
                 self.view = if self.status == TransportStatus::Menu {
@@ -1168,6 +1186,8 @@ impl eframe::App for CassetteRetroApp {
                                 &self.library.cassettes,
                                 self.settings.library_columns,
                                 self.missing_count,
+                                &mut self.shelf_filter,
+                                &mut self.focus_shelf_filter,
                                 self.lang,
                             );
                             for act in acts {
@@ -1202,7 +1222,6 @@ impl eframe::App for CassetteRetroApp {
                                             self.handle_dropped_paths(files, None);
                                         }
                                     }
-                                    LibraryUiAction::OpenSearch => self.search_modal.open(),
                                     LibraryUiAction::FindMissingFiles => self.run_missing_files_relocator(),
                                     LibraryUiAction::ChangeColumns(delta) => {
                                         let next = (self.settings.library_columns as i32 + delta)

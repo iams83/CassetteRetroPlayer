@@ -1,9 +1,10 @@
 use crate::ui::gpu_bridge::GpuCassetteBridge;
 use crp_core::i18n::{Language, tr};
 use crp_core::model::Cassette;
+use crp_core::search::cassette_matches_query;
 use egui::{
     Align2, Color32, CornerRadius, FontId, Frame, Margin, Pos2, Rect, RichText, ScrollArea, Sense,
-    Stroke, StrokeKind, Ui, Vec2,
+    Stroke, StrokeKind, TextEdit, Ui, Vec2,
 };
 
 #[derive(Debug, Clone)]
@@ -13,12 +14,12 @@ pub enum LibraryUiAction {
     EditContent(usize),
     DeleteCassette(usize),
     OpenAddFilesDialog,
-    OpenSearch,
     FindMissingFiles,
     ChangeColumns(i32),
 }
 
-/// Renders the scrollable retro cassette shelf with GPU-rendered 3D thumbnails.
+/// Renders the scrollable retro cassette shelf with GPU-rendered 3D thumbnails and live track filter.
+#[allow(clippy::too_many_arguments)]
 pub fn show_library_view(
     ui: &mut Ui,
     render_state: &egui_wgpu::RenderState,
@@ -26,6 +27,8 @@ pub fn show_library_view(
     cassettes: &[Cassette],
     columns: usize,
     missing_count: usize,
+    filter_query: &mut String,
+    focus_filter: &mut bool,
     lang: Language,
 ) -> Vec<LibraryUiAction> {
     let mut actions = Vec::new();
@@ -38,20 +41,51 @@ pub fn show_library_view(
         }
     }
 
-    // Top subtle shelf bar with clean horizontal padding
+    let filtering = !filter_query.trim().is_empty();
+    let visible_indices: Vec<usize> = cassettes
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| !filtering || cassette_matches_query(c, filter_query))
+        .map(|(i, _)| i)
+        .collect();
+
+    // Top subtle shelf bar with live search input field
     Frame::new()
         .inner_margin(Margin::symmetric(6, 4))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
+                let count_text = if filtering {
+                    format!("{} / {} cassettes", visible_indices.len(), cassettes.len())
+                } else {
+                    format!("{} cassettes", cassettes.len())
+                };
                 ui.label(
-                    RichText::new(format!("{} cassettes", cassettes.len()))
+                    RichText::new(count_text)
                         .color(Color32::from_rgb(175, 180, 190))
                         .size(13.0),
                 );
                 ui.separator();
-                if ui.button(tr(lang, "Find a track")).clicked() {
-                    actions.push(LibraryUiAction::OpenSearch);
+
+                // Live inline "Find a track" filter textbox
+                let search_resp = ui.add(
+                    TextEdit::singleline(filter_query)
+                        .hint_text(tr(lang, "Find a track"))
+                        .desired_width(220.0),
+                );
+                if *focus_filter {
+                    search_resp.request_focus();
+                    *focus_filter = false;
                 }
+                if !filter_query.is_empty()
+                    && ui
+                        .small_button("X")
+                        .on_hover_text(tr(lang, "Close"))
+                        .clicked()
+                {
+                    filter_query.clear();
+                }
+
+                ui.separator();
                 let miss_lbl = if missing_count > 0 {
                     format!("{} ({missing_count})", tr(lang, "Find missing files..."))
                 } else {
@@ -79,6 +113,17 @@ pub fn show_library_view(
     ui.separator();
     ui.add_space(4.0);
 
+    if filtering && visible_indices.is_empty() {
+        ui.centered_and_justified(|ui| {
+            ui.label(
+                RichText::new(tr(lang, "No matching tracks found."))
+                    .size(15.0)
+                    .color(Color32::from_rgb(165, 170, 182)),
+            );
+        });
+        return actions;
+    }
+
     let cols = columns.clamp(2, 10);
     // Reserve space for scroll bar + left/right inner margins so cards never clip at edges
     let grid_pad = 8.0;
@@ -91,7 +136,8 @@ pub fn show_library_view(
     let caption_h = 24.0;
     let card_h = card_pad + img_h + 4.0 + caption_h + card_pad * 0.5;
 
-    let total_items = cassettes.len() + 1; // +1 for "Drag music files" drop tile
+    let show_drop_tile = !filtering;
+    let total_items = visible_indices.len() + usize::from(show_drop_tile);
     let rows = total_items.div_ceil(cols);
 
     ScrollArea::vertical()
@@ -105,10 +151,11 @@ pub fn show_library_view(
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = spacing;
                             for c in 0..cols {
-                                let idx = r * cols + c;
-                                if idx < cassettes.len() {
-                                    let cassette = &cassettes[idx];
-                                    let tex_id = gpu.thumbnail_for(render_state, idx, cassette);
+                                let slot_idx = r * cols + c;
+                                if slot_idx < visible_indices.len() {
+                                    let orig_idx = visible_indices[slot_idx];
+                                    let cassette = &cassettes[orig_idx];
+                                    let tex_id = gpu.thumbnail_for(render_state, orig_idx, cassette);
                                     let (card_rect, resp) = ui.allocate_exact_size(
                                         Vec2::new(card_w, card_h),
                                         Sense::click(),
@@ -181,7 +228,7 @@ pub fn show_library_view(
                                     );
 
                                     if resp.clicked() {
-                                        actions.push(LibraryUiAction::SelectCassette(idx));
+                                        actions.push(LibraryUiAction::SelectCassette(orig_idx));
                                     }
 
                                     let tip = format!(
@@ -192,20 +239,20 @@ pub fn show_library_view(
 
                                     resp.context_menu(|ui| {
                                         if ui.button(tr(lang, "Edit case design...")).clicked() {
-                                            actions.push(LibraryUiAction::EditDesign(idx));
+                                            actions.push(LibraryUiAction::EditDesign(orig_idx));
                                             ui.close_menu();
                                         }
                                         if ui.button(tr(lang, "Edit content...")).clicked() {
-                                            actions.push(LibraryUiAction::EditContent(idx));
+                                            actions.push(LibraryUiAction::EditContent(orig_idx));
                                             ui.close_menu();
                                         }
                                         ui.separator();
                                         if ui.button(tr(lang, "Delete")).clicked() {
-                                            actions.push(LibraryUiAction::DeleteCassette(idx));
+                                            actions.push(LibraryUiAction::DeleteCassette(orig_idx));
                                             ui.close_menu();
                                         }
                                     });
-                                } else if idx == cassettes.len() {
+                                } else if show_drop_tile && slot_idx == visible_indices.len() {
                                     // "Drag music files to create a new cassette" tile matching card dimensions
                                     let (card_rect, resp) = ui.allocate_exact_size(
                                         Vec2::new(card_w, card_h),
