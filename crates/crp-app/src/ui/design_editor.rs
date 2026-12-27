@@ -1,0 +1,217 @@
+use crate::ui::gpu_bridge::GpuCassetteBridge;
+use crp_core::i18n::{Language, tr};
+use crp_core::model::{Cassette, CassetteDesign, RgbColor, Side};
+use egui::{Color32, ComboBox, Pos2, Rect, RichText, Sense, Ui};
+use std::f32::consts::PI;
+
+pub struct DesignEditorState {
+    pub cassette_index: usize,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+impl DesignEditorState {
+    pub fn new(cassette_index: usize, side: Side) -> Self {
+        Self {
+            cassette_index,
+            yaw: if side == Side::A { 0.0 } else { PI },
+            pitch: 0.0,
+        }
+    }
+}
+
+pub enum DesignEditorAction {
+    Changed,
+    ExportObj,
+    Return,
+}
+
+pub fn show_design_editor(
+    ui: &mut Ui,
+    render_state: &egui_wgpu::RenderState,
+    gpu: &mut GpuCassetteBridge,
+    editor: &mut DesignEditorState,
+    cassette: &mut Cassette,
+    lang: Language,
+) -> Vec<DesignEditorAction> {
+    let mut actions = Vec::new();
+    let mut changed = false;
+
+    ui.horizontal(|ui| {
+        if ui.button(format!("← {}", tr(lang, "Return"))).clicked() {
+            actions.push(DesignEditorAction::Return);
+        }
+        ui.separator();
+        ui.label(
+            RichText::new(format!("Design Editor — {}", cassette.display_name()))
+                .strong()
+                .size(16.0),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button(tr(lang, "Export 3D OBJ...")).clicked() {
+                actions.push(DesignEditorAction::ExportObj);
+            }
+            if ui.button(tr(lang, "Reset 3D view")).clicked() {
+                editor.yaw = if cassette.current_side == Side::A { 0.0 } else { PI };
+                editor.pitch = 0.0;
+            }
+            if ui.button(tr(lang, "Side B")).clicked() {
+                editor.yaw = PI;
+                editor.pitch = 0.0;
+            }
+            if ui.button(tr(lang, "Side A")).clicked() {
+                editor.yaw = 0.0;
+                editor.pitch = 0.0;
+            }
+        });
+    });
+    ui.separator();
+
+    let avail = ui.available_size();
+    let controls_w = 320.0f32.min(avail.x * 0.42);
+    let preview_w = (avail.x - controls_w - 16.0).max(240.0);
+    let preview_h = (avail.y - 12.0).max(220.0);
+
+    ui.horizontal_top(|ui| {
+        // Left: Interactive 3D Orbit GPU Preview
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(preview_w, preview_h), Sense::click_and_drag());
+        if resp.dragged() {
+            let delta = resp.drag_delta();
+            editor.yaw += delta.x * 0.012;
+            editor.pitch = (editor.pitch + delta.y * 0.010).clamp(-1.15, 1.15);
+        }
+        if resp.double_clicked() {
+            editor.yaw = if cassette.current_side == Side::A { 0.0 } else { PI };
+            editor.pitch = 0.0;
+        }
+
+        let dpr = ui.ctx().pixels_per_point();
+        let tex_id = gpu.render_editor_view(
+            render_state,
+            editor.cassette_index,
+            cassette,
+            (preview_w * dpr).round() as u32,
+            (preview_h * dpr).round() as u32,
+            editor.yaw,
+            editor.pitch,
+        );
+        ui.painter().image(
+            tex_id,
+            rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        resp.on_hover_text("Drag to orbit in 3D • Double-click to reset view");
+
+        ui.add_space(8.0);
+
+        // Right: Design Properties Panel
+        ui.vertical(|ui| {
+            ui.set_width(controls_w);
+            egui::Grid::new("design_props_grid")
+                .num_columns(2)
+                .spacing([10.0, 10.0])
+                .show(ui, |ui| {
+                    ui.label(tr(lang, "Design:"));
+                    ComboBox::from_id_salt("design_preset_combo")
+                        .selected_text(cassette.design.design.java_name())
+                        .show_ui(ui, |ui| {
+                            for &d in CassetteDesign::ALL {
+                                if ui
+                                    .selectable_value(&mut cassette.design.design, d, d.java_name())
+                                    .clicked()
+                                {
+                                    changed = true;
+                                }
+                            }
+                        });
+                    ui.end_row();
+
+                    ui.label(tr(lang, "Case color:"));
+                    if color_picker(ui, &mut cassette.design.case_color) {
+                        changed = true;
+                    }
+                    ui.end_row();
+
+                    if cassette.design.label_colors.len() < 2 {
+                        let first = cassette.design.label_color(0);
+                        cassette.design.label_colors.resize(2, first);
+                    }
+                    ui.label(tr(lang, "Label color:"));
+                    ui.horizontal(|ui| {
+                        if color_picker(ui, &mut cassette.design.label_colors[0]) {
+                            changed = true;
+                        }
+                        if cassette.design.design.num_label_colors() > 1
+                            && color_picker(ui, &mut cassette.design.label_colors[1])
+                        {
+                            changed = true;
+                        }
+                    });
+                    ui.end_row();
+
+                    ui.label(tr(lang, "Text color:"));
+                    if color_picker(ui, &mut cassette.design.text_color) {
+                        changed = true;
+                    }
+                    ui.end_row();
+
+                    ui.label(tr(lang, "Spool color:"));
+                    if color_picker(ui, &mut cassette.design.spool_color) {
+                        changed = true;
+                    }
+                    ui.end_row();
+
+                    let families: Vec<String> = gpu.label_baker.font_families().to_vec();
+                    ui.label(tr(lang, "Header font:"));
+                    ComboBox::from_id_salt("header_font_combo")
+                        .width(175.0)
+                        .selected_text(&cassette.design.header_font_family)
+                        .show_ui(ui, |ui| {
+                            for f in &families {
+                                if ui
+                                    .selectable_value(&mut cassette.design.header_font_family, f.clone(), f)
+                                    .clicked()
+                                {
+                                    changed = true;
+                                }
+                            }
+                        });
+                    ui.end_row();
+
+                    ui.label(tr(lang, "Text font:"));
+                    ComboBox::from_id_salt("body_font_combo")
+                        .width(175.0)
+                        .selected_text(&cassette.design.body_text_font_family)
+                        .show_ui(ui, |ui| {
+                            for f in &families {
+                                if ui
+                                    .selectable_value(&mut cassette.design.body_text_font_family, f.clone(), f)
+                                    .clicked()
+                                {
+                                    changed = true;
+                                }
+                            }
+                        });
+                    ui.end_row();
+                });
+        });
+    });
+
+    if changed {
+        gpu.invalidate_cassette(editor.cassette_index);
+        actions.push(DesignEditorAction::Changed);
+    }
+
+    actions
+}
+
+fn color_picker(ui: &mut Ui, col: &mut RgbColor) -> bool {
+    let mut c32 = Color32::from_rgb(col.r, col.g, col.b);
+    if ui.color_edit_button_srgba(&mut c32).changed() {
+        *col = RgbColor::new(c32.r(), c32.g(), c32.b());
+        true
+    } else {
+        false
+    }
+}

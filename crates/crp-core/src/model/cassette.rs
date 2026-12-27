@@ -1,0 +1,232 @@
+use super::design::CassetteDesignModel;
+use super::side::{CassetteSide, Side};
+use super::track::{BLANK_FRAME_SECONDS, Track, TrackMetadata};
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+
+/// A two-sided Compact Cassette with design metadata, tape position, and tracks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cassette {
+    pub design: CassetteDesignModel,
+    pub side_a: CassetteSide,
+    pub side_b: CassetteSide,
+    pub current_side: Side,
+}
+
+impl Cassette {
+    /// Creates a new cassette by balancing tracks across Side A and Side B by duration (matches Java constructor).
+    pub fn from_balanced_tracks(tracks: Vec<TrackMetadata>, design: CassetteDesignModel) -> Self {
+        let mut queue: VecDeque<TrackMetadata> = tracks.into();
+        let mut side_a = CassetteSide::new(Side::A);
+        let mut side_b = CassetteSide::new(Side::B);
+
+        while !queue.is_empty() {
+            if side_a.duration_seconds() <= side_b.duration_seconds() {
+                if let Some(t) = queue.pop_front() {
+                    side_a.tracks.push(Track::Audio(t));
+                }
+            } else if let Some(t) = queue.pop_back() {
+                side_b.tracks.insert(0, Track::Audio(t));
+            }
+        }
+
+        let mut cassette = Self {
+            design,
+            side_a,
+            side_b,
+            current_side: Side::A,
+        };
+        cassette.balance_blank_tape();
+        cassette.side_a.auto_write_printed_text();
+        cassette.side_b.auto_write_printed_text();
+        cassette
+    }
+
+    /// Creates a cassette with explicit Side A and Side B track lists (e.g. from JSON or paired playlists).
+    pub fn from_sides(
+        tracks_a: Vec<TrackMetadata>,
+        tracks_b: Vec<TrackMetadata>,
+        design: CassetteDesignModel,
+    ) -> Self {
+        let mut side_a = CassetteSide::new(Side::A);
+        let mut side_b = CassetteSide::new(Side::B);
+        side_a.tracks = tracks_a.into_iter().map(Track::Audio).collect();
+        side_b.tracks = tracks_b.into_iter().map(Track::Audio).collect();
+
+        let mut cassette = Self {
+            design,
+            side_a,
+            side_b,
+            current_side: Side::A,
+        };
+        cassette.balance_blank_tape();
+        cassette.side_a.auto_write_printed_text();
+        cassette.side_b.auto_write_printed_text();
+        cassette
+    }
+
+    /// Pads the shorter side with blank magnetic tape so both sides have equal physical length.
+    pub fn balance_blank_tape(&mut self) {
+        self.side_a.tracks.retain(|t| !t.is_blank());
+        self.side_b.tracks.retain(|t| !t.is_blank());
+
+        let dur_a = self.side_a.duration_seconds();
+        let dur_b = self.side_b.duration_seconds();
+        let diff = (dur_a - dur_b).abs();
+        let blank_frames = (diff / BLANK_FRAME_SECONDS).round() as u32;
+
+        if blank_frames > 0 {
+            let shorter = if dur_a <= dur_b {
+                &mut self.side_a
+            } else {
+                &mut self.side_b
+            };
+            shorter.tracks.push(Track::Blank {
+                total_frame_count: blank_frames,
+            });
+        }
+
+        self.side_a.refresh_quality_from_tracks();
+        self.side_b.refresh_quality_from_tracks();
+        let max_a = self.side_a.total_frame_count();
+        let max_b = self.side_b.total_frame_count();
+        self.side_a.current_frame = self.side_a.current_frame.min(max_a);
+        self.side_b.current_frame = self.side_b.current_frame.min(max_b);
+    }
+
+    pub fn side(&self, side: Side) -> &CassetteSide {
+        match side {
+            Side::A => &self.side_a,
+            Side::B => &self.side_b,
+        }
+    }
+
+    pub fn side_mut(&mut self, side: Side) -> &mut CassetteSide {
+        match side {
+            Side::A => &mut self.side_a,
+            Side::B => &mut self.side_b,
+        }
+    }
+
+    pub fn current_side_ref(&self) -> &CassetteSide {
+        self.side(self.current_side)
+    }
+
+    pub fn current_side_mut(&mut self) -> &mut CassetteSide {
+        self.side_mut(self.current_side)
+    }
+
+    pub fn total_frame_count(&self) -> u32 {
+        self.current_side_ref().total_frame_count()
+    }
+
+    pub fn current_frame(&self) -> u32 {
+        self.current_side_ref().current_frame
+    }
+
+    pub fn set_current_frame(&mut self, frame: u32) {
+        self.current_side_mut().set_current_frame(frame);
+    }
+
+    pub fn progress(&self) -> f64 {
+        self.current_side_ref().progress()
+    }
+
+    pub fn set_progress(&mut self, progress: f64) {
+        let total = self.total_frame_count();
+        let frame = (progress.clamp(0.0, 1.0) * total as f64).round() as u32;
+        self.set_current_frame(frame);
+    }
+
+    /// Turns the cassette over while preserving the physical position along the magnetic tape.
+    pub fn reverse(&mut self) {
+        let played = self.current_side_ref().position_seconds();
+        self.current_side = self.current_side.reverse();
+        let dur = self.current_side_ref().duration_seconds();
+        let target_secs = (dur - played).max(0.0);
+        let target_frame = self.current_side_ref().frame_at_seconds(target_secs);
+        self.set_current_frame(target_frame);
+    }
+
+    pub fn set_current_side(&mut self, side: Side) {
+        if self.current_side != side {
+            self.reverse();
+        }
+    }
+
+    /// Physical tape progress normalized for Side A (`0.0` = full on left, `1.0` = full on right),
+    /// continuous across flips so the 3D tape packs match physically on both sides.
+    pub fn physical_progress_side_a(&self) -> f32 {
+        let p = self.progress() as f32;
+        match self.current_side {
+            Side::A => p,
+            Side::B => 1.0 - p,
+        }
+    }
+
+    /// Standard cassette tape length label (`C-60`, `C-90`, `C-120`, etc.) based on total dual-side minutes.
+    pub fn tape_length_minutes(&self) -> u32 {
+        let total_mins = ((self.side_a.duration_seconds() + self.side_b.duration_seconds()) / 60.0)
+            .ceil() as u32;
+        if total_mins <= 46 {
+            46
+        } else if total_mins <= 60 {
+            60
+        } else if total_mins <= 90 {
+            90
+        } else {
+            120
+        }
+    }
+
+    /// Display name of the cassette: Side A header line if non-empty, else Side B, else empty.
+    pub fn display_name(&self) -> &str {
+        if !self.side_a.header_line.trim().is_empty() {
+            self.side_a.header_line.trim()
+        } else {
+            self.side_b.header_line.trim()
+        }
+    }
+
+    /// Replaces moved/converted file paths on both sides. Returns count of updated tracks.
+    pub fn relocate(&mut self, moved: &HashMap<PathBuf, PathBuf>) -> usize {
+        let mut changed = 0;
+        for side in [&mut self.side_a, &mut self.side_b] {
+            for track in &mut side.tracks {
+                if let Track::Audio(meta) = track {
+                    if let Some(new_path) = moved.get(&meta.file) {
+                        meta.file = new_path.clone();
+                        changed += 1;
+                    }
+                }
+            }
+        }
+        changed
+    }
+
+    /// Computes target frame for track search (`direction`: `+1` next track, `-1` start of current or previous track).
+    pub fn track_search_target(&self, direction: i32) -> Option<u32> {
+        let side = self.current_side_ref();
+        let (cur_idx, _, local_frame) = side.current_track()?;
+        if direction > 0 {
+            for idx in (cur_idx + 1)..side.tracks.len() {
+                if !side.tracks[idx].is_blank() {
+                    return Some(side.track_start_frame(idx));
+                }
+            }
+            None
+        } else {
+            // If more than ~2 seconds into the current audio track, jump to its start; otherwise previous track.
+            let two_sec_frames = (2.0 / side.tracks[cur_idx].frame_seconds()).round() as u32;
+            if !side.tracks[cur_idx].is_blank() && local_frame > two_sec_frames {
+                return Some(side.track_start_frame(cur_idx));
+            }
+            for idx in (0..cur_idx).rev() {
+                if !side.tracks[idx].is_blank() {
+                    return Some(side.track_start_frame(idx));
+                }
+            }
+            Some(0)
+        }
+    }
+}

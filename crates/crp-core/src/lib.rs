@@ -1,0 +1,107 @@
+//! Domain models, persistence, search, playlist handling, relocator, and i18n for Cassette Retro Player.
+
+pub mod i18n;
+pub mod model;
+pub mod playlist;
+pub mod relocator;
+pub mod search;
+pub mod storage;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use model::*;
+    use std::path::PathBuf;
+    use storage::LibraryStorage;
+
+    fn sample_track(name: &str, secs: f64) -> TrackMetadata {
+        let frames = (secs / BLANK_FRAME_SECONDS).round() as u32;
+        TrackMetadata {
+            file: PathBuf::from(format!("C:\\Music\\{name}.mp3")),
+            artist: "Björk".to_string(),
+            album: "Debut".to_string(),
+            year: "1993".to_string(),
+            title: name.to_string(),
+            bitrate: "320 Kbps".to_string(),
+            channels: "Stereo".to_string(),
+            track_length: secs,
+            total_frame_count: frames,
+        }
+    }
+
+    #[test]
+    fn cassette_balances_sides_and_preserves_reverse_time() {
+        let tracks = vec![
+            sample_track("One", 180.0),
+            sample_track("Two", 210.0),
+            sample_track("Three", 120.0),
+        ];
+        let mut c = Cassette::from_balanced_tracks(tracks, CassetteDesignModel::default());
+        assert!((c.side_a.duration_seconds() - c.side_b.duration_seconds()).abs() < 0.05);
+
+        let total = c.side_a.duration_seconds();
+        c.set_progress(0.25);
+        let played = c.side_a.position_seconds();
+        c.reverse();
+        assert_eq!(c.current_side, Side::B);
+        let pos_b = c.side_b.position_seconds();
+        assert!(((total - played) - pos_b).abs() < 0.1);
+    }
+
+    #[test]
+    fn json_library_roundtrip_and_java_compatibility() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".cassettelibrary.json");
+
+        let mut lib = CassetteLibrary::default();
+        let c = Cassette::from_sides(
+            vec![sample_track("Human Behaviour", 252.0)],
+            vec![sample_track("Venus as a Boy", 282.0)],
+            CassetteDesignModel::random_preset(0),
+        );
+        lib.add(c);
+
+        let mut store = LibraryStorage::new(path.clone());
+        let saved = store.save(&lib).unwrap();
+        assert!(matches!(saved, storage::LibrarySaveOutcome::Saved(_)));
+
+        let mut store2 = LibraryStorage::new(path);
+        let loaded = store2.load(|_| None);
+        assert!(!loaded.incomplete);
+        assert_eq!(loaded.library.cassettes.len(), 1);
+        assert_eq!(
+            loaded.library.cassettes[0].design.design,
+            CassetteDesign::Chrome90
+        );
+        assert_eq!(
+            loaded.library.cassettes[0].side_a.audio_track_count(),
+            1
+        );
+    }
+
+    #[test]
+    fn search_folds_accents_and_finds_tracks() {
+        let c = Cassette::from_sides(
+            vec![sample_track("Human Behaviour", 252.0)],
+            vec![],
+            CassetteDesignModel::default(),
+        );
+        let hits = search::find_tracks(&[c], "bjork behaviour", 10);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].title, "Human Behaviour");
+    }
+
+    #[test]
+    fn real_user_library_parses_if_present() {
+        let user_lib = LibraryStorage::default_path();
+        if user_lib.is_file() {
+            let mut store = LibraryStorage::new(user_lib);
+            let report = store.load(|_| None);
+            assert!(!report.incomplete, "Warnings: {:?}", report.warnings);
+            assert!(
+                !report.library.cassettes.is_empty(),
+                "Expected cassettes in user library"
+            );
+        }
+    }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "crp-render3d"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+crp-core.workspace = true
+wgpu.workspace = true
+glam.workspace = true
+bytemuck.workspace = true
+earcutr.workspace = true
+tiny-skia.workspace = true
+cosmic-text.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

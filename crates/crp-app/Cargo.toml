@@ -1,0 +1,28 @@
+[package]
+name = "crp-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "cassette-retro-player"
+path = "src/main.rs"
+
+[dependencies]
+crp-core.workspace = true
+crp-audio.workspace = true
+crp-render3d.workspace = true
+eframe.workspace = true
+egui.workspace = true
+egui-wgpu.workspace = true
+wgpu.workspace = true
+glam.workspace = true
+image.workspace = true
+rfd.workspace = true
+souvlaki.workspace = true
+raw-window-handle = "0.6"
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+crossbeam-channel.workspace = true
+anyhow.workspace = true

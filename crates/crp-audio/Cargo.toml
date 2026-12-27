@@ -1,0 +1,20 @@
+[package]
+name = "crp-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+crp-core.workspace = true
+symphonia.workspace = true
+cpal.workspace = true
+ringbuf.workspace = true
+lofty.workspace = true
+ebur128.workspace = true
+crossbeam-channel.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+directories.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+chrono.workspace = true
