@@ -431,14 +431,11 @@ public class CassetteContentEditorWidget extends JPanel
             }
         }
         
-        System.out.println(totalNoiseLengthA + ":" + totalNoiseLengthB + " / " + totalTrackLengthA + ":" + totalTrackLengthB + " / " + 
-                (totalNoiseLengthA + totalTrackLengthA) + " / " +
-                ((totalNoiseLengthA + totalTrackLengthA) - (totalNoiseLengthB + totalTrackLengthB)));
-        
         if (totalNoiseLengthA > 0 && totalNoiseLengthB > 0)
             throw new AssertionError();
         
-        if (this.currentCassette.getCassetteSide(Side.A).getTotalFrameCount() != this.currentCassette.getCassetteSide(Side.B).getTotalFrameCount())
+        // Contributed by ro0tf1sh: sides match in playing time, not necessarily frame count across codecs
+        if (Math.abs(this.currentCassette.getCassetteSide(Side.A).getDurationSeconds() - this.currentCassette.getCassetteSide(Side.B).getDurationSeconds()) > 0.1)
             throw new AssertionError();
 
         this.currentCassette.invalidateCache();

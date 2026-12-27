@@ -298,6 +298,57 @@ public class Cassette
         } 
     }
 
+    /**
+     * Contributed by ro0tf1sh: puts other files in the place of tracks (old file to new file), for music
+     * that was moved or converted. What is written on the cassette and where the tape stands (in time) stay.
+     */
+    public int relocate(java.util.Map<File, File> moved) throws IOException, JavaLayerException, CannotReadException, TagException, ReadOnlyFileException, InvalidAudioFrameException, InterruptedException
+    {
+        int changed = 0;
+
+        for (Side side : Side.values())
+        {
+            for (MP3FilePlayerWrapper track : this.getCassetteSide(side).getAudioPlayers())
+            {
+                if (track.file != null && moved.get(track.file) != null)
+                    changed ++;
+            }
+        }
+
+        if (changed == 0)
+            return 0;
+
+        this.stop();
+
+        CassetteSide[] sides = { this.getCassetteSide(Side.A), this.getCassetteSide(Side.B) };
+        String[] headers = { sides[0].getHeaderLine(), sides[1].getHeaderLine() };
+        String[] bodies = { sides[0].getBodyText(), sides[1].getBodyText() };
+        double position = this.getCurrentCassetteSide().getPositionSeconds();
+
+        for (CassetteSide side : sides)
+        {
+            ArrayList<MP3FilePlayerWrapper> tracks = side.getAudioPlayers();
+
+            for (int i = 0; i < tracks.size(); i ++)
+            {
+                File now = tracks.get(i).file != null ? moved.get(tracks.get(i).file) : null;
+
+                if (now != null)
+                    tracks.set(i, MP3FilePlayerWrapper.createFromFile(this.playerDataModel, now));
+            }
+        }
+
+        this.initialize();
+
+        for (int i = 0; i < 2; i ++)
+            sides[i].setPrintedText(headers[i], bodies[i]);
+
+        this.setCurrentFrame(this.getCurrentCassetteSide().getFrameAtSeconds(Math.min(position, this.getCurrentCassetteSide().getDurationSeconds())));
+        this.invalidateCache();
+
+        return changed;
+    }
+
     public void addTracks(Side side, File[] files) throws FileNotFoundException, IOException, JavaLayerException, CannotReadException, TagException, ReadOnlyFileException, InvalidAudioFrameException
     {
         ArrayList<MP3FilePlayerWrapper> audioPlayersA = this.getCassetteSide(side).getAudioPlayers();

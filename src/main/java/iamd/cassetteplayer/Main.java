@@ -40,6 +40,8 @@ import iamd.cassetteplayer.model.CassetteLibraryDataModel;
 import iamd.cassetteplayer.model.CassettePlayerDataModel;
 import iamd.cassetteplayer.model.CassettePlayerDataModel.Status;
 import iamd.cassetteplayer.model.DeckSettings;
+import iamd.cassetteplayer.model.Relocator;
+import iamd.cassetteplayer.model.TrackSearch;
 import iamd.cassetteplayer.serialize.CassetteLibrarySerialization;
 import iamd.cassetteplayer.ui.CassetteContentEditorWidget;
 import iamd.cassetteplayer.ui.CassetteDesignEditorWidget;
@@ -49,6 +51,7 @@ import iamd.cassetteplayer.ui.CustomJToggleButton;
 import iamd.cassetteplayer.ui.DeckPanel;
 import iamd.cassetteplayer.ui.MainWindow;
 import iamd.cassetteplayer.ui.MainWindow.CardPanel;
+import iamd.cassetteplayer.ui.SearchDialog;
 import iamd.ui.ErrorMessage;
 import javazoom.jl.decoder.JavaLayerException;
 import net.iharder.dnd.FileDrop;
@@ -232,6 +235,24 @@ public class Main
                         public void actionPerformed(ActionEvent e)
                         {
                             libraryDataModel.removeCassette(cassette);
+                        }
+                    });
+
+                    // Contributed by ro0tf1sh: find music files that were moved or converted
+                    final int missing = Relocator.getMissing(libraryDataModel.getCassettes()).size();
+                    JMenuItem findMissingMenuItem = new JMenuItem(missing == 0 ? Texts.t("Find missing files...") : Texts.t("Find missing files (%d)...", missing));
+
+                    findMissingMenuItem.setEnabled(missing > 0);
+                    findMissingMenuItem.setToolTipText(missing == 0 ? Texts.t("Every file of every cassette is in its place") : Texts.t("Look in a folder for music that was moved or converted, in all cassettes"));
+                    menu.addSeparator();
+                    menu.add(findMissingMenuItem);
+
+                    findMissingMenuItem.addActionListener(new ActionListener()
+                    {
+                        @Override
+                        public void actionPerformed(ActionEvent e)
+                        {
+                            findMissingFiles(main, libraryDataModel);
                         }
                     });
 
@@ -650,6 +671,12 @@ public class Main
             }
 
             @Override
+            public void onFindKey()
+            {
+                find(main, libraryDataModel, playerDataModel);
+            }
+
+            @Override
             public void onCaseKey()
             {
                 main.playerWidget.setCaseShown(!main.playerWidget.isCaseShown());
@@ -705,6 +732,108 @@ public class Main
         Loudness.request(files, first != null);
     }
 
+    /** Contributed by ro0tf1sh: asks for a track with the search window and goes there. */
+    static public void find(MainWindow main, CassetteLibraryDataModel libraryDataModel, CassettePlayerDataModel playerDataModel)
+    {
+        if (main.getSelectedPanel() != CardPanel.LIBRARY && main.getSelectedPanel() != CardPanel.PLAYER)
+            return;
+
+        TrackSearch.Hit hit = new SearchDialog(SwingUtilities.getWindowAncestor(main),
+                query -> TrackSearch.find(libraryDataModel.getCassettes(), query, SearchDialog.LIMIT)).ask();
+
+        if (hit != null)
+            goTo(main, libraryDataModel, playerDataModel, hit);
+    }
+
+    /**
+     * Contributed by ro0tf1sh: puts the cassette of this track into the deck, on its side, at the start
+     * of the track, and plays.
+     */
+    static public boolean goTo(MainWindow main, CassetteLibraryDataModel libraryDataModel, CassettePlayerDataModel playerDataModel, TrackSearch.Hit hit)
+    {
+        Cassette[] cassettes = libraryDataModel.getCassettes();
+
+        if (hit.cassetteIndex >= cassettes.length || cassettes[hit.cassetteIndex] != hit.cassette
+                || hit.trackIndex >= hit.cassette.getCassetteSide(hit.side).getAudioPlayers().size())
+            return false;
+
+        try
+        {
+            if (main.getSelectedPanel() == CardPanel.PLAYER && libraryDataModel.getCurrentCassette() != null)
+            {
+                if (main.playerButtonWidget.isPaused())
+                    main.playerButtonWidget.togglePause();
+
+                libraryDataModel.getCurrentCassette().stop();
+            }
+
+            libraryDataModel.setCurrentCassetteIndex(null, hit.cassetteIndex);
+
+            hit.cassette.setCurrentSide(hit.side);
+            hit.cassette.setCurrentFrame(hit.cassette.getCassetteSide(hit.side).getTrackStartFrame(hit.trackIndex));
+
+            main.playerButtonWidget.doClick(Status.PLAY);
+
+            return true;
+        }
+        catch (IOException | InterruptedException e)
+        {
+            ErrorMessage.showErrorMessage(e);
+
+            return false;
+        }
+    }
+
+    /** Contributed by ro0tf1sh: asks for a folder and looks there for missing music files. */
+    static private void findMissingFiles(MainWindow main, CassetteLibraryDataModel libraryDataModel)
+    {
+        List<File> missing = Relocator.getMissing(libraryDataModel.getCassettes());
+
+        if (missing.isEmpty())
+            return;
+
+        File start = missing.get(0).getParentFile();
+
+        while (start != null && !start.isDirectory())
+            start = start.getParentFile();
+
+        javax.swing.JFileChooser chooser = new javax.swing.JFileChooser(start);
+
+        chooser.setFileSelectionMode(javax.swing.JFileChooser.DIRECTORIES_ONLY);
+        chooser.setDialogTitle(Texts.t("Folder to search for %d missing files (with its subfolders)", missing.size()));
+
+        if (chooser.showOpenDialog(main) != javax.swing.JFileChooser.APPROVE_OPTION)
+            return;
+
+        main.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.WAIT_CURSOR));
+
+        try
+        {
+            List<File> ambiguous = new ArrayList<File>();
+            java.util.Map<File, File> found = Relocator.search(missing, chooser.getSelectedFile(), ambiguous);
+            int changed = Relocator.apply(libraryDataModel.getCassettes(), found);
+
+            if (changed > 0)
+                CassetteLibrarySerialization.save(libraryDataModel);
+
+            String message = Texts.t("%d of %d missing files found, %d tracks put right.", found.size(), missing.size(), changed);
+
+            if (!ambiguous.isEmpty())
+                message += "\n\n" + Texts.t("%d names occur several times in this folder and were left alone, for example:", ambiguous.size()) + "\n" + ambiguous.get(0).getName();
+
+            JOptionPane.showMessageDialog(main, message, Texts.t("Find missing files"), JOptionPane.INFORMATION_MESSAGE);
+        }
+        catch (Exception e)
+        {
+            ErrorMessage.showErrorMessage(e);
+        }
+        finally
+        {
+            main.setCursor(java.awt.Cursor.getDefaultCursor());
+            main.repaint();
+        }
+    }
+
     static public void main(String[] args) throws IOException
     {
         if (System.getProperty("os.name", "").startsWith("Windows"))
@@ -756,6 +885,13 @@ public class Main
             @Override
             public void keyReleased(KeyEvent e)
             {
+                // Contributed by ro0tf1sh: Ctrl+F searches a track in all cassettes
+                if (e.getKeyCode() == KeyEvent.VK_F && (e.isControlDown() || e.isMetaDown()))
+                {
+                    find(main, libraryDataModel, playerDataModel);
+                    return;
+                }
+
                 if (main.getSelectedPanel() == CardPanel.PLAYER)
                 {
                     if (e.getKeyCode() == KeyEvent.VK_ESCAPE)
