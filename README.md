@@ -59,6 +59,7 @@ On Windows, Maven also produces a GUI wrapper executable at `target/CassetteRetr
 | Property | Description |
 |---|---|
 | `-Dcassette.language=en` or `de` | UI language (`en` / `de`, defaults to system locale) |
+| `-Dcassette.mechanic.volume=<0..100>` | Mechanism & key-click volume percentage (default `22`) |
 | `-Dcassette.ffmpeg=<path>`, `-Dcassette.ffprobe=<path>` | Custom `ffmpeg` / `ffprobe` executables |
 | `-Dcassette.record.folder=<folder>` | Folder for recordings (default `~/Cassette recordings`) |
 | `-Dcassette.record.source=<name>` | PulseAudio/PipeWire source name (Linux) |

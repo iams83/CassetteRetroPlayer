@@ -75,7 +75,23 @@ final public class Loudness
         return new File(System.getProperty("user.home"), ".cassettelibrary.loudness.tsv");
     }
 
-    static public void setEnabled(boolean enabled) { Loudness.enabled = enabled; }
+    static private volatile int generation = 0;
+
+    static public void setEnabled(boolean enabled)
+    {
+        if (Loudness.enabled != enabled)
+        {
+            Loudness.enabled = enabled;
+            generation ++;
+        }
+    }
+
+    /**
+     * Changes whenever levelling is switched on or off. A player that is in the middle of a track compares it
+     * and asks for its factor again, so the key of the deck works at once and not only from the next track on.
+     * A measurement that ends meanwhile does not count: the loudness must not jump in the middle of a song.
+     */
+    static public int getGeneration()              { return generation; }
     static public boolean isEnabled()              { return enabled; }
 
     static private void load()

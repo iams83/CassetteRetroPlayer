@@ -28,8 +28,40 @@ public class RetroPainter {
     public RetroPainter() {
     }
 
+    /**
+     * Contributed by ro0tf1sh: background is rendered once per size and cached to cut CPU usage during playback.
+     */
+    static private final java.util.LinkedHashMap<Long, java.awt.image.BufferedImage> CACHE = new java.util.LinkedHashMap<Long, java.awt.image.BufferedImage>(8, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(java.util.Map.Entry<Long, java.awt.image.BufferedImage> eldest) {
+            return size() > 3;
+        }
+    };
+
     public static void paintBackground(Graphics2D g, Dimension d) {
         int w = d.width, h = d.height;
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        java.awt.image.BufferedImage image;
+        synchronized (CACHE) {
+            long key = ((long) w << 32) | h;
+            image = CACHE.get(key);
+            if (image == null) {
+                java.awt.GraphicsConfiguration configuration = g.getDeviceConfiguration();
+                image = configuration != null ? configuration.createCompatibleImage(w, h)
+                        : new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB);
+                Graphics2D g2 = image.createGraphics();
+                g2.setRenderingHints(g.getRenderingHints());
+                render(g2, w, h);
+                g2.dispose();
+                CACHE.put(key, image);
+            }
+        }
+        g.drawImage(image, 0, 0, null);
+    }
+
+    static private void render(Graphics2D g, int w, int h) {
         Object alt = g.getRenderingHint(RenderingHints.KEY_ANTIALIASING);
         java.awt.Paint altFarbe = g.getPaint();
         java.awt.Stroke altStrich = g.getStroke();

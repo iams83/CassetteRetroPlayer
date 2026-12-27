@@ -202,6 +202,9 @@ public class AudioPlayer
      */
     /** Contributed by ro0tf1sh: gain factor for every sample, set before playing. */
     public volatile float gain = 1f;
+    /** Contributed by ro0tf1sh: file for live loudness toggling (null: never levelled). */
+    public volatile java.io.File levelFile = null;
+    private int levelGeneration = Loudness.getGeneration();
 
     protected boolean decodeFrame() throws JavaLayerException
     {       
@@ -230,6 +233,12 @@ public class AudioPlayer
                 if (out!=null)
                 {                   
                     // Contributed by ro0tf1sh: loudness levelling & VU level meter
+                    if (this.levelGeneration != Loudness.getGeneration())
+                    {
+                        this.levelGeneration = Loudness.getGeneration();
+                        this.gain = Loudness.getFactor(this.levelFile);
+                    }
+
                     if (this.gain != 1f)
                         Loudness.apply(output.getBuffer(), output.getBufferLength(), this.gain);
 

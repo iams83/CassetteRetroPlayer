@@ -66,8 +66,28 @@ public class CassettePlayerButtonWidget extends JPanel
                 throw new IllegalStateException("silent");
 
             this.clip = AudioSystem.getClip();
-            
-            this.clip.open(AudioSystem.getAudioInputStream(new BufferedInputStream(Main.class.getResourceAsStream("buttons/button14.wav"))));
+
+            // Contributed by ro0tf1sh: scale key click to match mechanism volume and follow SND toggle
+            try (javax.sound.sampled.AudioInputStream stream = AudioSystem.getAudioInputStream(
+                    new BufferedInputStream(Main.class.getResourceAsStream("buttons/button14.wav"))))
+            {
+                javax.sound.sampled.AudioFormat format = stream.getFormat();
+                byte[] pcm = stream.readAllBytes();
+                double factor = iamd.cassetteplayer.audio.MechanicSounds.getVolumeFactor();
+
+                if (format.getEncoding() == javax.sound.sampled.AudioFormat.Encoding.PCM_SIGNED && format.getSampleSizeInBits() == 16 && !format.isBigEndian())
+                {
+                    for (int i = 0; i + 1 < pcm.length; i += 2)
+                    {
+                        int value = (int) Math.round((short) ((pcm[i] & 0xff) | (pcm[i + 1] << 8)) * factor);
+
+                        pcm[i] = (byte) value;
+                        pcm[i + 1] = (byte) (value >> 8);
+                    }
+                }
+
+                this.clip.open(format, pcm, 0, pcm.length);
+            }
         }
         catch (Exception exc)
         {
@@ -187,8 +207,28 @@ public class CassettePlayerButtonWidget extends JPanel
         return null;
     }
 
+    private boolean clickEnabled = true;
+    private int clickCount = 0;
+
+    /** Contributed by ro0tf1sh: controlled by the SND key of the deck. */
+    public void setClickEnabled(boolean clickEnabled)
+    {
+        this.clickEnabled = clickEnabled;
+    }
+
+    /** For tests: how often a key has clicked. */
+    public int getClickCount()
+    {
+        return this.clickCount;
+    }
+
     public void playClick()
     {
+        if (!this.clickEnabled)
+            return;
+
+        this.clickCount ++;
+
         if (this.clip != null)
         {
             this.clip.setFramePosition(0);

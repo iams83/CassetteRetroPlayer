@@ -68,6 +68,13 @@ final class TextsGerman
         m.put("The player works without it", "Der Player läuft auch ohne sie");
         m.put("Other place: start with -Dcassette.tapemachine=<folder>", "Anderer Ort: mit -Dcassette.tapemachine=<Ordner> starten");
         m.put("Tape machine: working ...", "Bandmaschine: arbeitet ...");
+        m.put("band-an did not switch the tape machine on (exit code %d)", "band-an hat die Bandmaschine nicht eingeschaltet (Rückgabewert %d)");
+        m.put("band-aus did not switch the tape machine off (exit code %d)", "band-aus hat die Bandmaschine nicht ausgeschaltet (Rückgabewert %d)");
+        m.put("band-an reported a problem (exit code %d)", "band-an meldet ein Problem (Rückgabewert %d)");
+        m.put("band-aus reported a problem (exit code %d)", "band-aus meldet ein Problem (Rückgabewert %d)");
+        m.put("Run it in a terminal to see what", "Im Terminal ausgeführt zeigt es, welches");
+        m.put("band-aus did not switch the tape machine off, the sound was left as it is", "band-aus hat die Bandmaschine nicht ausgeschaltet, der Klang blieb, wie er ist");
+        m.put("band-an did not switch the tape machine on again (exit code %d)", "band-an hat die Bandmaschine nicht wieder eingeschaltet (Rückgabewert %d)");
         m.put("Tape machine on: sends the sound through a tape simulation (also that of the other programs it takes care of)", "Bandmaschine an: schickt den Ton durch eine Band-Simulation (auch den der anderen Programme, um die sie sich kümmert)");
         m.put("Tape machine off: sends the sound through a tape simulation (also that of the other programs it takes care of)", "Bandmaschine aus: eingeschaltet schickt sie den Ton durch eine Band-Simulation (auch den der anderen Programme, um die sie sich kümmert)");
         m.put("Tape: the sound as the settings file of the tape machine says, the player changes nothing", "Band: der Klang, wie ihn die Einstellungsdatei der Bandmaschine vorgibt, der Player ändert nichts");

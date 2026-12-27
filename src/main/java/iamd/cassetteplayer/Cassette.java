@@ -241,6 +241,12 @@ public class Cassette
         return this.designDataModel;
     }
 
+    /** Contributed by ro0tf1sh: the part of the last picture that changes while the tape runs. */
+    public java.awt.Rectangle getMovingBounds()
+    {
+        return this.cassettePainter.getMovingBounds();
+    }
+
     public Shape paint(Graphics2D g2, Dimension size, AffineTransform tx2, Side side, int rotation)
     {
         return this.cassettePainter.paintCassette(g2, size, tx2, this.designDataModel, 

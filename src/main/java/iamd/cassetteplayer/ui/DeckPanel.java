@@ -112,6 +112,33 @@ public class DeckPanel extends JComponent
     final private long[] peakUntil = new long[2];
     private long lastTick = System.nanoTime();
 
+    // Contributed by ro0tf1sh: partial repainting of counter/VU region (20 FPS) and full repaint every 0.4s
+    static final private double FAST_WIDTH = 532;
+    static final private int SLOW_EVERY = 8;
+    private int slowTicks = 0;
+    private boolean partial = false;
+    final private double[] paintedNeedle = { -1, -1 };
+    final private boolean[] paintedPeak = new boolean[2];
+    private double paintedCounter = Double.NaN;
+
+    private java.awt.Rectangle getFastRegion()
+    {
+        return new java.awt.Rectangle(0, 0, (int) Math.floor(this.offsetX + FAST_WIDTH * this.scale), this.getHeight());
+    }
+
+    private boolean hasMoved()
+    {
+        long now = System.nanoTime();
+
+        for (int channel = 0; channel < 2; channel ++)
+        {
+            if (Math.abs(this.needle[channel] - this.paintedNeedle[channel]) > 0.002 || (now < this.peakUntil[channel]) != this.paintedPeak[channel])
+                return true;
+        }
+
+        return !(Math.abs(this.getCounter() - this.paintedCounter) < 0.004);
+    }
+
     private CassetteSide counterSide = null;
     private double counterZero = 0;
 
@@ -148,7 +175,8 @@ public class DeckPanel extends JComponent
             }
         });
 
-        Timer timer = new Timer(33, new ActionListener()
+        // 20 pictures a second: the needles are damped like real ones, more would not be seen
+        Timer timer = new Timer(50, new ActionListener()
         {
             @Override
             public void actionPerformed(ActionEvent e)
@@ -223,7 +251,13 @@ public class DeckPanel extends JComponent
         if (this.getHeight() != this.getPreferredSize().height)
             this.revalidate();
 
-        this.repaint();
+        if (++ this.slowTicks >= SLOW_EVERY)
+        {
+            this.slowTicks = 0;
+            this.repaint();
+        }
+        else if (this.hasMoved())
+            this.repaint(this.getFastRegion());
     }
 
     /** Moves the needles on by this time. Separate from the timer so a test can call it. */
@@ -322,13 +356,36 @@ public class DeckPanel extends JComponent
 
     // ---------------------------------------------------------------- painting
 
+    private java.awt.image.BufferedImage frame = null;
+
+    /**
+     * Contributed by ro0tf1sh: paint front panel into an off-screen HiDPI-aware buffer to reduce CPU usage.
+     */
     @Override
     protected void paintComponent(Graphics g)
     {
-        Graphics2D g2 = (Graphics2D) g.create();
+        int width = this.getWidth(), height = this.getHeight();
+
+        if (width <= 0 || height <= 0)
+            return;
+
+        java.awt.GraphicsConfiguration configuration = ((Graphics2D) g).getDeviceConfiguration();
+        double pixels = configuration == null ? 1 : Math.max(1, configuration.getDefaultTransform().getScaleX());
+        int frameWidth = (int) Math.ceil(width * pixels), frameHeight = (int) Math.ceil(height * pixels);
+        java.awt.Rectangle asked = g.getClipBounds();
+
+        if (this.frame == null || this.frame.getWidth() != frameWidth || this.frame.getHeight() != frameHeight)
+        {
+            this.frame = new java.awt.image.BufferedImage(frameWidth, frameHeight, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            asked = null;
+        }
+
+        Graphics2D g2 = this.frame.createGraphics();
 
         try
         {
+            g2.scale(pixels, pixels);
+            g2.setClip(asked != null ? asked : new java.awt.Rectangle(0, 0, width, height));
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
             g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
@@ -347,18 +404,37 @@ public class DeckPanel extends JComponent
             g2.translate(this.offsetX, 0);
             g2.scale(this.scale, this.scale);
 
-            this.hits.clear();
+            this.partial = asked != null && asked.width < this.getWidth() && this.getFastRegion().contains(asked);
+
+            if (!this.partial)
+                this.hits.clear();
 
             paintCounter(g2, 16, 8);
             paintMeter(g2, 192, 8, 0, "L");
             paintMeter(g2, 362, 8, 1, "R");
-            paintDisplay(g2, 540, 8, 404, 30);
-            paintSwitches(g2, 540, 44, 404);
+
+            if (!this.partial)
+            {
+                paintDisplay(g2, 540, 8, 404, 30);
+                paintSwitches(g2, 540, 44, 404);
+            }
+
+            long now = System.nanoTime();
+
+            for (int channel = 0; channel < 2; channel ++)
+            {
+                this.paintedNeedle[channel] = this.needle[channel];
+                this.paintedPeak[channel] = now < this.peakUntil[channel];
+            }
+
+            this.paintedCounter = this.getCounter();
         }
         finally
         {
             g2.dispose();
         }
+
+        g.drawImage(this.frame, 0, 0, width, height, null);
     }
 
     static private Font font(int size, boolean bold)
@@ -434,7 +510,7 @@ public class DeckPanel extends JComponent
         g2.draw(key);
         label(g2, "RESET", x + 3 * wheelWidth + 14, top + 46);
 
-        this.hits.add(new Hit(key, "Counter reset: sets the counter to 000 at this place of the tape", new Runnable()
+        if (!this.partial) this.hits.add(new Hit(key, "Counter reset: sets the counter to 000 at this place of the tape", new Runnable()
         {
             @Override
             public void run()
@@ -809,7 +885,7 @@ public class DeckPanel extends JComponent
                 String error = tapeMachine.getLastError();
 
                 if (error != null && !java.awt.GraphicsEnvironment.isHeadless())
-                    javax.swing.JOptionPane.showMessageDialog(DeckPanel.this, error, iamd.cassetteplayer.Texts.t("Tape machine"), javax.swing.JOptionPane.WARNING_MESSAGE);
+                    javax.swing.JOptionPane.showMessageDialog(DeckPanel.this, iamd.cassetteplayer.Texts.sentences(error), iamd.cassetteplayer.Texts.t("Tape machine"), javax.swing.JOptionPane.WARNING_MESSAGE);
             }
         });
     }
@@ -968,7 +1044,8 @@ public class DeckPanel extends JComponent
             g2.drawString(text, (float) (x + (width - metrics.stringWidth(text)) / 2.), (float) (y + height / 2 + metrics.getAscent() * 0.36));
         }
 
-        this.hits.add(new Hit(shape, tip, enabled ? action : null));
+        if (!this.partial)
+            this.hits.add(new Hit(shape, tip, enabled ? action : null));
     }
 
     /** A small lamp. */

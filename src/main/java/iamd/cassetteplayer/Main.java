@@ -125,6 +125,7 @@ public class Main
 
         // Contributed by ro0tf1sh: noises of the mechanism, track search and auto reverse
         sounds.setEnabled(main.deckSettings.isSounds());
+        main.playerButtonWidget.setClickEnabled(main.deckSettings.isSounds());
         Loudness.setEnabled(main.deckSettings.isLevelling());
         main.recorder.setMicrophone(main.deckSettings.isMicrophone());
 
@@ -743,6 +744,7 @@ public class Main
             public void onSettingsChanged()
             {
                 sounds.setEnabled(main.deckSettings.isSounds());
+                main.playerButtonWidget.setClickEnabled(main.deckSettings.isSounds());
                 Loudness.setEnabled(main.deckSettings.isLevelling());
                 main.recorder.setMicrophone(main.deckSettings.isMicrophone());
                 measureLoudness(libraryDataModel, libraryDataModel.getCurrentCassette());

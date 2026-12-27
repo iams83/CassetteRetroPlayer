@@ -191,6 +191,8 @@ public class CassettePlayerWidget extends GraphicsPanel
             this.libraryDataModel.getCurrentCassette().invalidateCache();
     }
     
+    private int idleTicks = 0;
+
     protected void tick()
     {
         Cassette currentCassette = this.libraryDataModel.getCurrentCassette();
@@ -235,9 +237,76 @@ public class CassettePlayerWidget extends GraphicsPanel
                 factor = 1;
 
             this.rotation += factor;
-            
-            repaint();
+
+            // Contributed by ro0tf1sh: full repaint ~2x/s; in between only repaint moving reels & tape window
+            if (++ this.idleTicks >= 14)
+            {
+                this.idleTicks = 0;
+                repaint();
+            }
+            else if (factor != 0 && !this.caseShown && (Math.abs(factor) > 1 || this.idleTicks % 2 == 0))
+            {
+                java.awt.Rectangle moving = currentCassette.getMovingBounds();
+
+                if (moving == null)
+                    repaint();
+                else
+                    repaint(moving);
+            }
         }
+    }
+
+    private java.awt.image.BufferedImage frame = null;
+
+    /**
+     * Contributed by ro0tf1sh: render into off-screen buffer clipped to the requested dirty region.
+     */
+    @Override
+    public void paint(java.awt.Graphics g)
+    {
+        int width = this.getWidth(), height = this.getHeight();
+
+        if (width <= 0 || height <= 0)
+            return;
+
+        java.awt.Rectangle part = g.getClipBounds();
+
+        if (this.frame == null || this.frame.getWidth() != width || this.frame.getHeight() != height)
+        {
+            this.frame = new java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            part = null;
+        }
+
+        Graphics2D g2 = this.frame.createGraphics();
+
+        try
+        {
+            g2.setClip(part != null ? part : new java.awt.Rectangle(0, 0, width, height));
+
+            g2.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g2.setRenderingHint(java.awt.RenderingHints.KEY_TEXT_ANTIALIASING, java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            g2.setRenderingHint(java.awt.RenderingHints.KEY_COLOR_RENDERING, java.awt.RenderingHints.VALUE_COLOR_RENDER_QUALITY);
+            g2.setRenderingHint(java.awt.RenderingHints.KEY_STROKE_CONTROL, java.awt.RenderingHints.VALUE_STROKE_PURE);
+            g2.setRenderingHint(java.awt.RenderingHints.KEY_RENDERING, java.awt.RenderingHints.VALUE_RENDER_QUALITY);
+
+            this.paint(g2, this.getTransform(), this.getSize());
+
+            Cassette cassette = this.libraryDataModel.getCurrentCassette();
+            java.awt.Rectangle moving = part == null && cassette != null && !this.caseShown ? cassette.getMovingBounds() : null;
+
+            if (moving != null)
+            {
+                g2.setClip(moving);
+                this.paint(g2, this.getTransform(), this.getSize());
+            }
+        }
+        finally
+        {
+            g2.dispose();
+        }
+
+        g.drawImage(this.frame, 0, 0, null);
     }
 
     @Override

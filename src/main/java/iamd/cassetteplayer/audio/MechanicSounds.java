@@ -32,6 +32,28 @@ final public class MechanicSounds
 
     static final private int RATE = 44100;
 
+    /**
+     * How loud the noises are against the music, in percent of what they were rendered at.
+     * -Dcassette.mechanic.volume=<0..100> changes it.
+     */
+    static final public int DEFAULT_VOLUME = 22;
+    static final private double VOLUME = readVolume() / 100.;
+
+    /** The same factor for other noises of the deck (the click of the transport keys). */
+    static public double getVolumeFactor() { return VOLUME; }
+
+    static public int readVolume()
+    {
+        try
+        {
+            return Math.max(0, Math.min(100, Integer.parseInt(System.getProperty("cassette.mechanic.volume", "" + DEFAULT_VOLUME).trim())));
+        }
+        catch (NumberFormatException e)
+        {
+            return DEFAULT_VOLUME;
+        }
+    }
+
     final private EnumMap<Sound, Clip> clips = new EnumMap<>(Sound.class);
 
     private boolean enabled = true;
@@ -72,7 +94,8 @@ final public class MechanicSounds
         switch (sound)
         {
             case INSERT:
-                return mix(0.50, thump(random, 0.00, 0.11, 140, 0.9), thump(random, 0.16, 0.07, 220, 0.5));
+                // A cassette settling in the well: two soft, dull clicks of plastic.
+                return mix(0.55, clunk(random, 0.00, 0.030, 0.9), clunk(random, 0.075, 0.018, 0.45));
             case EJECT:
                 return mix(0.46, thump(random, 0.00, 0.06, 260, 0.6), thump(random, 0.09, 0.16, 110, 1.0), rattle(random, 0.12, 0.30));
             case AUTO_STOP:
@@ -99,6 +122,30 @@ final public class MechanicSounds
             double click = lowpass * Math.exp(-t / 0.006);
 
             samples[i] = level * (0.8 * tone + 0.6 * click);
+        }
+
+        return samples;
+    }
+
+    /**
+     * A soft click of plastic on plastic: muffled noise without any tone, that swells within two milliseconds
+     * and dies away within a few hundredths of a second.
+     */
+    static private double[] clunk(Random random, double start, double decay, double level)
+    {
+        double[] samples = new double[(int) ((start + 6 * decay + 0.01) * RATE)];
+        int first = (int) (start * RATE);
+        double lowpass = 0, lowpass2 = 0;
+
+        for (int i = first; i < samples.length; i ++)
+        {
+            double t = 1. * (i - first) / RATE;
+
+            // two low-passes in a row, around 700 Hz: dull, nothing sharp is left
+            lowpass += 0.10 * (random.nextGaussian() - lowpass);
+            lowpass2 += 0.10 * (lowpass - lowpass2);
+
+            samples[i] = level * 3.2 * lowpass2 * Math.min(1, t / 0.002) * Math.exp(-t / decay);
         }
 
         return samples;
@@ -193,7 +240,7 @@ final public class MechanicSounds
 
         for (int i = 0; i < samples.length; i ++)
         {
-            int value = (int) Math.round(Math.max(-1, Math.min(1, samples[i])) * 32767);
+            int value = (int) Math.round(Math.max(-1, Math.min(1, samples[i])) * VOLUME * 32767);
 
             pcm[2 * i] = (byte) value;
             pcm[2 * i + 1] = (byte) (value >> 8);

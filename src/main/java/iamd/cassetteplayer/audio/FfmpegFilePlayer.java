@@ -181,7 +181,9 @@ public class FfmpegFilePlayer implements TrackPlayer
         final int firstFrame = this.currentFrame;
         final int lastFrame = this.frameCount;
         // The same loudness from track to track, if the deck is set so and the file is measured
-        final float level = Loudness.getFactor(this.file);
+        final float[] level = { Loudness.getFactor(this.file) };
+        final int[] levelGeneration = { Loudness.getGeneration() };
+        final File levelFile = this.file;
 
         // Opened here, not in the thread: a missing ffmpeg or a busy sound card is reported to the caller
         final Process decoder = new ProcessBuilder(Ffmpeg.getFfmpeg(), "-nostdin", "-v", "error",
@@ -257,8 +259,15 @@ public class FfmpegFilePlayer implements TrackPlayer
 
                         read -= read % (2 * CHANNELS);
 
-                        if (level != 1f)
-                            Loudness.apply(buffer, read, level);
+                        // The key of the deck works at once, not only from the next track on
+                        if (levelGeneration[0] != Loudness.getGeneration())
+                        {
+                            levelGeneration[0] = Loudness.getGeneration();
+                            level[0] = Loudness.getFactor(levelFile);
+                        }
+
+                        if (level[0] != 1f)
+                            Loudness.apply(buffer, read, level[0]);
 
                         LevelMeter.feed(buffer, read, CHANNELS);
                         output.write(buffer, 0, read);

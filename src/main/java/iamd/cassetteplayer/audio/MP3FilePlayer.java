@@ -129,6 +129,7 @@ public class MP3FilePlayer implements TrackPlayer
 
             this.player = new AudioPlayer(inputStream);
             // Contributed by ro0tf1sh: the blank tape (no file) is never levelled
+            this.player.levelFile = this.file;
             this.player.gain = Loudness.getFactor(this.file);
             
             for (int i = 0; i < this.currentFrame - 1; i ++)
