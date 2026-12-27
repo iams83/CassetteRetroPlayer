@@ -1195,7 +1195,7 @@ impl eframe::App for CassetteRetroApp {
                         let avail = ui.available_size();
                         let (rect, resp) = ui.allocate_exact_size(avail, Sense::click_and_drag());
 
-                        // Interactive subtle 3D orbit while dragging sideways; click smoothly returns to rest
+                        // Interactive subtle 3D orbit while holding & dragging; springs smoothly back on release
                         if resp.dragged_by(egui::PointerButton::Primary) {
                             let delta = resp.drag_delta();
                             self.player_orbit_returning = false;
@@ -1204,7 +1204,7 @@ impl eframe::App for CassetteRetroApp {
                             self.player_orbit_pitch =
                                 (self.player_orbit_pitch + delta.y * 0.0035).clamp(-0.22, 0.22);
                             ctx.request_repaint();
-                        } else if resp.clicked()
+                        } else if !self.player_orbit_returning
                             && (self.player_orbit_yaw.abs() > 0.001 || self.player_orbit_pitch.abs() > 0.001)
                         {
                             self.player_orbit_returning = true;
