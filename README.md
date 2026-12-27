@@ -67,3 +67,4 @@ cassette-retro-player --help
 - Licensed under the **Apache License, Version 2.0**. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 - Original idea, first version, cassette designs, and artwork: **Ismael Aguilera** (`iams83`) — https://sourceforge.net/projects/cassette-retro-player/.
 - Tape deck panel, VU meters, loudness levelling, cassette case view, search, relocator, mechanic sounds, and enhancements: **ro0tf1sh** (`cassette-retro-player`).
+- 3D cassette engine (translucent shells, internal guide rollers, tangent tape ribbon, 180° 3D flip, interactive 3D orbit, Wavefront `.obj`/`.mtl` export, adjustable shell translucency), integrated volume fader & transport bay, and native Rust + GPU (`wgpu`) / multi-format audio rewrite: **Ismael Aguilera** (`iams83`).
