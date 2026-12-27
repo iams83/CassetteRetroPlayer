@@ -8,7 +8,7 @@ use egui::{
 
 #[derive(Debug, Clone)]
 pub enum LibraryUiAction {
-    SelectAndPlay(usize),
+    SelectCassette(usize),
     EditDesign(usize),
     EditContent(usize),
     DeleteCassette(usize),
@@ -139,7 +139,7 @@ pub fn show_library_view(
                             );
 
                             if resp.clicked() {
-                                actions.push(LibraryUiAction::SelectAndPlay(idx));
+                                actions.push(LibraryUiAction::SelectCassette(idx));
                             }
 
                             let tip = format!(

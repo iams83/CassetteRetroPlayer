@@ -440,6 +440,7 @@ fn decoder_thread(
                     pending_samples.clear();
                     pending_cursor = 0;
                     finished_waiting_drain = false;
+                    params.paused.store(false, Ordering::Relaxed);
                     params.flush_ring.store(true, Ordering::Release);
                     meter.reset();
                     continue;
@@ -454,6 +455,7 @@ fn decoder_thread(
                     pending_samples.clear();
                     pending_cursor = 0;
                     finished_waiting_drain = false;
+                    params.paused.store(false, Ordering::Relaxed);
                     params
                         .loudness_gain
                         .store(loudness_gain.clamp(0.1, 4.0).to_bits(), Ordering::Relaxed);

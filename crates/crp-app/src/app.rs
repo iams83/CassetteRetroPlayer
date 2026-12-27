@@ -178,17 +178,21 @@ impl CassetteRetroApp {
         let _ = self.config_store.save(&self.settings);
     }
 
-    fn load_and_play_cassette(&mut self, index: usize) {
+    fn load_cassette(&mut self, index: usize) {
         if index >= self.library.cassettes.len() {
             return;
         }
         self.stop_transport(false);
+        self.flip_anim = None;
+        self.paused = false;
+        self.audio.send(AudioCommand::SetPaused(false));
         self.library.current_index = Some(index);
         self.deck_ui.counter_zero = 0.0;
+        self.status = TransportStatus::Stop;
         self.view = ActiveView::Player;
         self.case_shown = false;
         self.audio.send(AudioCommand::PlayMechanic(MechanicSound::Insert));
-        self.start_playback();
+        self.media_keys.set_playback(false, false);
     }
 
     fn start_playback(&mut self) {
@@ -215,6 +219,7 @@ impl CassetteRetroApp {
 
         self.status = TransportStatus::Play;
         self.paused = false;
+        self.audio.send(AudioCommand::SetPaused(false));
         self.reversals_since_play = 0;
         self.play_from_current_frame();
     }
@@ -294,6 +299,7 @@ impl CassetteRetroApp {
         }
         self.search_target_frame = None;
         self.paused = false;
+        self.audio.send(AudioCommand::SetPaused(false));
         if self.status != TransportStatus::Menu {
             self.status = TransportStatus::Stop;
         }
@@ -309,6 +315,7 @@ impl CassetteRetroApp {
     fn auto_stop(&mut self) {
         self.search_target_frame = None;
         self.paused = false;
+        self.audio.send(AudioCommand::SetPaused(false));
         self.status = TransportStatus::Stop;
         self.audio.send(AudioCommand::SetWinding(false));
         self.audio.send(AudioCommand::Stop);
@@ -343,6 +350,7 @@ impl CassetteRetroApp {
         self.deck_ui.counter_zero = 0.0;
         self.status = TransportStatus::Stop;
         self.paused = false;
+        self.audio.send(AudioCommand::SetPaused(false));
         self.flip_anim = Some(FlipAnim {
             outgoing_side: outgoing,
             started_at: Instant::now(),
@@ -356,6 +364,7 @@ impl CassetteRetroApp {
         }
         self.audio.send(AudioCommand::Stop);
         self.paused = false;
+        self.audio.send(AudioCommand::SetPaused(false));
         self.status = dir;
         self.search_target_frame = target_frame;
         self.audio.send(AudioCommand::SetWinding(true));
@@ -640,7 +649,17 @@ impl CassetteRetroApp {
     fn handle_deck_action(&mut self, action: DeckUiAction) {
         match action {
             DeckUiAction::Eject => {
-                self.stop_transport(false);
+                if self.recorder.is_recording() {
+                    self.finish_recording();
+                }
+                let was_active = matches!(
+                    self.status,
+                    TransportStatus::Play | TransportStatus::Rwnd | TransportStatus::Ffwd
+                ) || self.paused;
+                self.flip_anim = None;
+                self.stop_transport(was_active);
+                self.paused = false;
+                self.audio.send(AudioCommand::SetPaused(false));
                 self.audio.send(AudioCommand::PlayMechanic(MechanicSound::Eject));
                 self.status = TransportStatus::Menu;
                 self.case_shown = false;
@@ -1058,8 +1077,8 @@ impl eframe::App for CassetteRetroApp {
                             );
                             for act in acts {
                                 match act {
-                                    LibraryUiAction::SelectAndPlay(idx) => {
-                                        self.load_and_play_cassette(idx);
+                                    LibraryUiAction::SelectCassette(idx) => {
+                                        self.load_cassette(idx);
                                     }
                                     LibraryUiAction::EditDesign(idx) => {
                                         if let Some(c) = self.library.cassettes.get(idx) {
