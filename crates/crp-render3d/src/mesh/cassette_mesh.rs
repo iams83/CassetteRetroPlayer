@@ -120,19 +120,6 @@ impl CassetteMesh {
             0.0,
             0.0,
         );
-        let mat_win_back = Material3D::new(
-            "window_backing",
-            if shell_style == ShellStyle::OvalWindow {
-                RgbColor::from_hex(0xDFE8F0).to_f32_rgb()
-            } else {
-                RgbColor::from_hex(0xC9C5BB).to_f32_rgb()
-            },
-            1.0,
-            0.06,
-            16.0,
-            0.0,
-            0.0,
-        );
         let mat_label_a = Material3D::new("label_side_a", [1.0, 1.0, 1.0], 1.0, 0.04, 16.0, 0.01, 0.0)
             .with_texture(TextureSlot::LabelA);
         let mat_label_b = Material3D::new("label_side_b", [1.0, 1.0, 1.0], 1.0, 0.04, 16.0, 0.01, 0.0)
@@ -238,8 +225,8 @@ impl CassetteMesh {
 
         let mut mesh = Mesh3D::default();
 
-        // 1. Internal cavity & backing (opaque)
-        build_internal_cavity(&mut mesh, shell_style, translucent, mat_cavity, mat_win_back);
+        // 1. Internal chassis rail & mechanics (opaque, never blocking viewing windows or spool holes)
+        build_internal_cavity(&mut mesh, mat_cavity);
         build_guide_rollers(&mut mesh, mat_roller, mat_roller_rib);
         build_pressure_pad(&mut mesh, mat_copper);
 
@@ -293,9 +280,7 @@ impl CassetteMesh {
         build_main_shell(&mut mesh, shell_style, mat_shell.clone(), translucent);
         build_lateral_grips(&mut mesh, mat_shell, translucent);
         build_trapezoid(&mut mesh, mat_trap, translucent);
-        if !translucent {
-            build_window_glass(&mut mesh, shell_style, mat_glass);
-        }
+        build_window_glass(&mut mesh, shell_style, mat_glass);
 
         let mut cm = Self {
             shell_style,
@@ -552,60 +537,12 @@ fn add_hollow_cylinder(
     }
 }
 
-fn build_internal_cavity(
-    mesh: &mut Mesh3D,
-    shell_style: ShellStyle,
-    translucent: bool,
-    mat_cavity: Material3D,
-    mat_win_back: Material3D,
-) {
+fn build_internal_cavity(mesh: &mut Mesh3D, mat_cavity: Material3D) {
+    // Subtle slim dark internal lower chassis rail (sits below both spools & viewing windows,
+    // keeping viewing windows and spindle drive holes 100% open & consistent across 0%..100% translucency).
     let mut cavity = MeshPart::new("inner_cavity", mat_cavity, DynamicTransform::Static, false);
-    let spool_holes = vec![
-        circle_ring(-SPOOL_X, SPOOL_Y, SPOOL_HOLE_R + 1.5, 24, false),
-        circle_ring(SPOOL_X, SPOOL_Y, SPOOL_HOLE_R + 1.5, 24, false),
-    ];
-
-    if !translucent {
-        // Dark interior wall behind the viewing window, with BOTH spool drive holes cleanly cut out!
-        let cav_outer = vec![
-            [-310.0, -120.0],
-            [310.0, -120.0],
-            [310.0, 150.0],
-            [-310.0, 150.0],
-        ];
-        add_extruded_plate_face(&mut cavity, &cav_outer, &spool_holes, 10.0, 1.0);
-        add_extruded_plate_face(&mut cavity, &cav_outer, &spool_holes, -10.0, -1.0);
-    } else {
-        // Subtle slim internal chassis rail visible inside translucent polycarbonate shells
-        add_box(&mut cavity, -330.0, 330.0, -215.0, -185.0, -24.0, 24.0);
-    }
+    add_box(&mut cavity, -330.0, 330.0, -215.0, -185.0, -24.0, 24.0);
     mesh.add_part(cavity);
-
-    if !translucent {
-        let mut back = MeshPart::new("window_backing", mat_win_back, DynamicTransform::Static, false);
-        match shell_style {
-            ShellStyle::WideWindow => {
-                let outer = rounded_rect_ring(0.0, WIDE_WIN_CY, WIDE_WIN_HALF_W - 4.0, WIDE_WIN_HALF_H - 4.0, 24.0, 6);
-                add_extruded_plate_face(&mut back, &outer, &spool_holes, 14.0, 1.0);
-                add_extruded_plate_face(&mut back, &outer, &spool_holes, -14.0, -1.0);
-            }
-            ShellStyle::OvalWindow => {
-                let outer = ellipse_ring(0.0, SPOOL_Y, 270.0, 76.0, 36, true);
-                add_extruded_plate_face(&mut back, &outer, &spool_holes, 14.0, 1.0);
-                add_extruded_plate_face(&mut back, &outer, &spool_holes, -14.0, -1.0);
-            }
-            ShellStyle::Standard => {
-                // Standard narrow center window lies strictly between the two spools
-                let cy = (WIN_Y_TOP + WIN_Y_BOT) * 0.5;
-                let hh = (WIN_Y_TOP - WIN_Y_BOT) * 0.5 + 2.0;
-                add_box(&mut back, -(WIN_HALF_W + 2.0), WIN_HALF_W + 2.0, cy - hh, cy + hh, -14.0, 14.0);
-            }
-            ShellStyle::CrystalClear | ShellStyle::SmokedClear => {
-                // Crystal/Smoked shells set to 0% translucency have no center viewing window; no backing needed
-            }
-        }
-        mesh.add_part(back);
-    }
 }
 
 fn build_guide_rollers(mesh: &mut Mesh3D, mat_roller: Material3D, mat_rib: Material3D) {
