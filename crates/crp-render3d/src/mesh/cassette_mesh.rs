@@ -560,9 +560,21 @@ fn build_internal_cavity(
     mat_win_back: Material3D,
 ) {
     let mut cavity = MeshPart::new("inner_cavity", mat_cavity, DynamicTransform::Static, false);
+    let spool_holes = vec![
+        circle_ring(-SPOOL_X, SPOOL_Y, SPOOL_HOLE_R + 1.5, 24, false),
+        circle_ring(SPOOL_X, SPOOL_Y, SPOOL_HOLE_R + 1.5, 24, false),
+    ];
+
     if !translucent {
-        // Dark interior walls behind the viewing window
-        add_box(&mut cavity, -310.0, 310.0, -120.0, 150.0, -10.0, 10.0);
+        // Dark interior wall behind the viewing window, with BOTH spool drive holes cleanly cut out!
+        let cav_outer = vec![
+            [-310.0, -120.0],
+            [310.0, -120.0],
+            [310.0, 150.0],
+            [-310.0, 150.0],
+        ];
+        add_extruded_plate_face(&mut cavity, &cav_outer, &spool_holes, 10.0, 1.0);
+        add_extruded_plate_face(&mut cavity, &cav_outer, &spool_holes, -10.0, -1.0);
     } else {
         // Subtle slim internal chassis rail visible inside translucent polycarbonate shells
         add_box(&mut cavity, -330.0, 330.0, -215.0, -185.0, -24.0, 24.0);
@@ -571,12 +583,27 @@ fn build_internal_cavity(
 
     if !translucent {
         let mut back = MeshPart::new("window_backing", mat_win_back, DynamicTransform::Static, false);
-        let (hw, cy, hh) = match shell_style {
-            ShellStyle::WideWindow => (WIDE_WIN_HALF_W - 4.0, WIDE_WIN_CY, WIDE_WIN_HALF_H - 4.0),
-            ShellStyle::OvalWindow => (270.0, SPOOL_Y, 76.0),
-            _ => (WIN_HALF_W + 2.0, (WIN_Y_TOP + WIN_Y_BOT) * 0.5, (WIN_Y_TOP - WIN_Y_BOT) * 0.5 + 2.0),
-        };
-        add_box(&mut back, -hw, hw, cy - hh, cy + hh, -16.0, 16.0);
+        match shell_style {
+            ShellStyle::WideWindow => {
+                let outer = rounded_rect_ring(0.0, WIDE_WIN_CY, WIDE_WIN_HALF_W - 4.0, WIDE_WIN_HALF_H - 4.0, 24.0, 6);
+                add_extruded_plate_face(&mut back, &outer, &spool_holes, 14.0, 1.0);
+                add_extruded_plate_face(&mut back, &outer, &spool_holes, -14.0, -1.0);
+            }
+            ShellStyle::OvalWindow => {
+                let outer = ellipse_ring(0.0, SPOOL_Y, 270.0, 76.0, 36, true);
+                add_extruded_plate_face(&mut back, &outer, &spool_holes, 14.0, 1.0);
+                add_extruded_plate_face(&mut back, &outer, &spool_holes, -14.0, -1.0);
+            }
+            ShellStyle::Standard => {
+                // Standard narrow center window lies strictly between the two spools
+                let cy = (WIN_Y_TOP + WIN_Y_BOT) * 0.5;
+                let hh = (WIN_Y_TOP - WIN_Y_BOT) * 0.5 + 2.0;
+                add_box(&mut back, -(WIN_HALF_W + 2.0), WIN_HALF_W + 2.0, cy - hh, cy + hh, -14.0, 14.0);
+            }
+            ShellStyle::CrystalClear | ShellStyle::SmokedClear => {
+                // Crystal/Smoked shells set to 0% translucency have no center viewing window; no backing needed
+            }
+        }
         mesh.add_part(back);
     }
 }
@@ -1037,16 +1064,25 @@ fn build_trapezoid(mesh: &mut Mesh3D, mat_trap: Material3D, translucent: bool) {
 }
 
 fn build_window_glass(mesh: &mut Mesh3D, shell_style: ShellStyle, mat_glass: Material3D) {
+    if matches!(shell_style, ShellStyle::CrystalClear | ShellStyle::SmokedClear) {
+        return;
+    }
     let mut glass = MeshPart::new("window_glass", mat_glass, DynamicTransform::Static, false);
-    let (ring, hw, cy, hh) = match shell_style {
+    let spool_holes = vec![
+        circle_ring(-SPOOL_X, SPOOL_Y, SPOOL_HOLE_R + 1.5, 24, false),
+        circle_ring(SPOOL_X, SPOOL_Y, SPOOL_HOLE_R + 1.5, 24, false),
+    ];
+    let (ring, holes, hw, cy, hh) = match shell_style {
         ShellStyle::WideWindow => (
             rounded_rect_ring(0.0, WIDE_WIN_CY, WIDE_WIN_HALF_W, WIDE_WIN_HALF_H, 28.0, 6),
+            spool_holes,
             WIDE_WIN_HALF_W,
             WIDE_WIN_CY,
             WIDE_WIN_HALF_H,
         ),
         ShellStyle::OvalWindow => (
             ellipse_ring(0.0, SPOOL_Y, 275.0, 82.0, 36, true),
+            spool_holes,
             275.0,
             SPOOL_Y,
             82.0,
@@ -1056,6 +1092,7 @@ fn build_window_glass(mesh: &mut Mesh3D, shell_style: ShellStyle, mat_glass: Mat
             let hh = (WIN_Y_TOP - WIN_Y_BOT) * 0.5;
             (
                 rounded_rect_ring(0.0, cy, WIN_HALF_W, hh, 12.0, 4),
+                Vec::new(),
                 WIN_HALF_W,
                 cy,
                 hh,
@@ -1065,7 +1102,7 @@ fn build_window_glass(mesh: &mut Mesh3D, shell_style: ShellStyle, mat_glass: Mat
 
     for (z, nz) in [(Z_WINDOW_GLASS, 1.0), (-Z_WINDOW_GLASS, -1.0)] {
         let start_v = glass.vertices.len();
-        add_extruded_plate_face(&mut glass, &ring, &[], z, nz);
+        add_extruded_plate_face(&mut glass, &ring, &holes, z, nz);
         for v in &mut glass.vertices[start_v..] {
             v.uv = [
                 ((v.pos[0] + hw) / (2.0 * hw)).clamp(0.0, 1.0),

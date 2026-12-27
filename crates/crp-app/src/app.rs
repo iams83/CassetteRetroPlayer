@@ -696,15 +696,25 @@ impl CassetteRetroApp {
             }
             DeckUiAction::Pause => {
                 self.audio.send(AudioCommand::PlayMechanic(MechanicSound::KeyClick));
-                if self.status == TransportStatus::Play {
-                    self.paused = !self.paused;
-                    self.audio.send(AudioCommand::SetPaused(self.paused));
-                    self.media_keys.set_playback(true, self.paused);
+                match self.status {
+                    TransportStatus::Play => {
+                        self.paused = !self.paused;
+                        self.audio.send(AudioCommand::SetPaused(self.paused));
+                        self.media_keys.set_playback(true, self.paused);
+                    }
+                    TransportStatus::Rwnd | TransportStatus::Ffwd => {
+                        self.paused = !self.paused;
+                        self.audio.send(AudioCommand::SetWinding(!self.paused));
+                    }
+                    _ => {}
                 }
             }
             DeckUiAction::Rewind => {
                 self.audio.send(AudioCommand::PlayMechanic(MechanicSound::KeyClick));
-                if self.status == TransportStatus::Rwnd {
+                if self.status == TransportStatus::Rwnd && self.paused {
+                    self.paused = false;
+                    self.audio.send(AudioCommand::SetWinding(true));
+                } else if self.status == TransportStatus::Rwnd {
                     self.stop_transport(false);
                 } else {
                     self.start_wind(TransportStatus::Rwnd, None);
@@ -712,7 +722,10 @@ impl CassetteRetroApp {
             }
             DeckUiAction::Ffwd => {
                 self.audio.send(AudioCommand::PlayMechanic(MechanicSound::KeyClick));
-                if self.status == TransportStatus::Ffwd {
+                if self.status == TransportStatus::Ffwd && self.paused {
+                    self.paused = false;
+                    self.audio.send(AudioCommand::SetWinding(true));
+                } else if self.status == TransportStatus::Ffwd {
                     self.stop_transport(false);
                 } else {
                     self.start_wind(TransportStatus::Ffwd, None);
@@ -849,8 +862,8 @@ impl CassetteRetroApp {
             needs_repaint = true;
         }
 
-        // 4. Advance winding (RWND / FFWD) & Memory Stop & Track Search
-        if matches!(self.status, TransportStatus::Rwnd | TransportStatus::Ffwd) {
+        // 4. Advance winding (RWND / FFWD) & Memory Stop & Track Search (respecting PAUSE)
+        if !self.paused && matches!(self.status, TransportStatus::Rwnd | TransportStatus::Ffwd) {
             let frames_per_sec = 900.0; // crisp ~23x tape speed
             let delta = (frames_per_sec * dt).round().max(1.0) as u32;
             let mem_stop = self.settings.memory_stop;
@@ -904,12 +917,12 @@ impl CassetteRetroApp {
             needs_repaint = true;
         }
 
-        // 5. Advance 3D spool rotation
+        // 5. Advance 3D spool rotation (frozen when paused)
         let speed = if self.recorder.is_recording() || (self.status == TransportStatus::Play && !self.paused) {
             -1.45 // rad/sec
-        } else if self.status == TransportStatus::Ffwd {
+        } else if !self.paused && self.status == TransportStatus::Ffwd {
             -7.5
-        } else if self.status == TransportStatus::Rwnd {
+        } else if !self.paused && self.status == TransportStatus::Rwnd {
             7.5
         } else {
             0.0
