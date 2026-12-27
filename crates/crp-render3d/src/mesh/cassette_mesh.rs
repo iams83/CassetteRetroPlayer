@@ -64,42 +64,34 @@ impl CassetteMesh {
     pub fn build(design: &CassetteDesignModel, progress_side_a: f32) -> Self {
         let shell_style = design.design.shell_style();
         let label_shape = design.design.label_shape();
-        let clear = shell_style == ShellStyle::CrystalClear;
-        let smoked = shell_style == ShellStyle::SmokedClear;
-        let translucent = shell_style.is_translucent();
+        let translucency = design.effective_translucency();
+        let translucent = translucency > 0.01;
+        let crystal_boost = ((translucency - 0.55) / 0.45).clamp(0.0, 1.0);
 
         let case_col = design.case_color;
         let trap_col = design.trapezoid_color();
         let spool_col = design.spool_color;
 
-        let eff_case = if clear {
-            case_col.lighten(0.35)
+        let eff_case = if crystal_boost > 0.0 {
+            case_col.lighten(0.32 * crystal_boost)
         } else {
             case_col
         };
-        let eff_trap = if clear {
-            trap_col.lighten(0.30)
+        let eff_trap = if crystal_boost > 0.0 {
+            trap_col.lighten(0.28 * crystal_boost)
         } else {
             trap_col
         };
 
-        let shell_alpha = if clear {
-            0.34
-        } else if smoked {
-            0.54
+        let shell_alpha = design.shell_alpha();
+        let trap_alpha = if translucent {
+            (shell_alpha + 0.07).min(0.96)
         } else {
             1.0
         };
-        let trap_alpha = if clear {
-            0.42
-        } else if smoked {
-            0.60
-        } else {
-            1.0
-        };
-        let shell_ks = if translucent { 0.58 } else { 0.22 };
-        let shell_shin = if translucent { 128.0 } else { 42.0 };
-        let shell_fres = if translucent { 0.34 } else { 0.05 };
+        let shell_ks = 0.22 + (0.60 - 0.22) * translucency;
+        let shell_shin = 42.0 + (132.0 - 42.0) * translucency;
+        let shell_fres = 0.05 + (0.36 - 0.05) * translucency;
 
         let mat_shell = Material3D::new(
             "shell_plastic",
@@ -247,7 +239,7 @@ impl CassetteMesh {
         let mut mesh = Mesh3D::default();
 
         // 1. Internal cavity & backing (opaque)
-        build_internal_cavity(&mut mesh, shell_style, mat_cavity, mat_win_back);
+        build_internal_cavity(&mut mesh, shell_style, translucent, mat_cavity, mat_win_back);
         build_guide_rollers(&mut mesh, mat_roller, mat_roller_rib);
         build_pressure_pad(&mut mesh, mat_copper);
 
@@ -563,20 +555,21 @@ fn add_hollow_cylinder(
 fn build_internal_cavity(
     mesh: &mut Mesh3D,
     shell_style: ShellStyle,
+    translucent: bool,
     mat_cavity: Material3D,
     mat_win_back: Material3D,
 ) {
     let mut cavity = MeshPart::new("inner_cavity", mat_cavity, DynamicTransform::Static, false);
-    if !shell_style.is_translucent() {
+    if !translucent {
         // Dark interior walls behind the viewing window
         add_box(&mut cavity, -310.0, 310.0, -120.0, 150.0, -10.0, 10.0);
     } else {
-        // Subtle slim internal chassis rail visible inside clear polycarbonate shells
+        // Subtle slim internal chassis rail visible inside translucent polycarbonate shells
         add_box(&mut cavity, -330.0, 330.0, -215.0, -185.0, -24.0, 24.0);
     }
     mesh.add_part(cavity);
 
-    if !shell_style.is_translucent() {
+    if !translucent {
         let mut back = MeshPart::new("window_backing", mat_win_back, DynamicTransform::Static, false);
         let (hw, cy, hh) = match shell_style {
             ShellStyle::WideWindow => (WIDE_WIN_HALF_W - 4.0, WIDE_WIN_CY, WIDE_WIN_HALF_H - 4.0),

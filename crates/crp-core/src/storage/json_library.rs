@@ -210,6 +210,7 @@ impl LibraryStorage {
                 header_font_family: c.design.header_font_family.clone(),
                 body_text_font_family: c.design.body_text_font_family.clone(),
                 case_color: c.design.case_color.to_hex_string(),
+                case_translucency: c.design.case_translucency,
                 label_color: label_colors,
                 spool_color: c.design.spool_color.to_hex_string(),
                 text_color: c.design.text_color.to_hex_string(),
@@ -278,6 +279,7 @@ impl LibraryStorage {
             design: design_enum,
             case_color: RgbColor::parse_hex(&jc.design.case_color)
                 .unwrap_or(RgbColor::from_hex(0x22252A)),
+            case_translucency: jc.design.case_translucency.map(|t| t.clamp(0.0, 1.0)),
             label_colors,
             spool_color: RgbColor::parse_hex(&jc.design.spool_color).unwrap_or(RgbColor::WHITE),
             text_color: RgbColor::parse_hex(&jc.design.text_color).unwrap_or(RgbColor::BLACK),
@@ -327,6 +329,8 @@ struct JsonDesign {
     #[serde(default = "default_font")]
     body_text_font_family: String,
     case_color: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    case_translucency: Option<f32>,
     label_color: Vec<String>,
     spool_color: String,
     text_color: String,

@@ -266,6 +266,7 @@ fn cassette_visual_signature(c: &Cassette) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     c.design.design.hash(&mut h);
     c.design.case_color.hash(&mut h);
+    ((c.design.effective_translucency() * 100.0).round() as u32).hash(&mut h);
     c.design.label_colors.hash(&mut h);
     c.design.spool_color.hash(&mut h);
     c.design.text_color.hash(&mut h);

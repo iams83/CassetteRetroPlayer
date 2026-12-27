@@ -200,7 +200,7 @@ pub fn show_content_editor(
                                         Color32::from_rgb(30, 32, 39)
                                     };
 
-                                    let row_resp = Frame::new()
+                                    Frame::new()
                                         .fill(row_bg)
                                         .corner_radius(CornerRadius::same(4))
                                         .inner_margin(Margin::symmetric(6, 4))
@@ -232,11 +232,41 @@ pub fn show_content_editor(
                                                     format!("{} - {}", meta.display_title(), meta.artist)
                                                 };
 
-                                                ui.add_sized(
+                                                // Attach right-click context menu ONLY to the title label so it never intercepts clicks on the icon buttons!
+                                                let title_resp = ui.add_sized(
                                                     [text_w, 20.0],
                                                     egui::Label::new(RichText::new(display_text).size(12.5).color(title_col))
-                                                        .truncate(),
+                                                        .truncate()
+                                                        .sense(Sense::click()),
                                                 );
+                                                title_resp.context_menu(|ui| {
+                                                    if pos > 0 && ui.button(tr(lang, "Move up")).clicked() {
+                                                        swap_op = Some((raw_idx, audio_indices[pos - 1]));
+                                                        ui.close_menu();
+                                                    }
+                                                    if pos + 1 < audio_indices.len() && ui.button(tr(lang, "Move down")).clicked() {
+                                                        swap_op = Some((raw_idx, audio_indices[pos + 1]));
+                                                        ui.close_menu();
+                                                    }
+                                                    let other_lbl = if *side_id == Side::A {
+                                                        tr(lang, "Move to Side B")
+                                                    } else {
+                                                        tr(lang, "Move to Side A")
+                                                    };
+                                                    if ui.button(other_lbl).clicked() {
+                                                        move_between = Some((*side_id, raw_idx));
+                                                        ui.close_menu();
+                                                    }
+                                                    if ui.button(tr(lang, "Open file location...")).clicked() {
+                                                        actions.push(ContentEditorAction::OpenFileLocation(meta.file.clone()));
+                                                        ui.close_menu();
+                                                    }
+                                                    ui.separator();
+                                                    if ui.button(tr(lang, "Remove")).clicked() {
+                                                        remove_idx = Some(raw_idx);
+                                                        ui.close_menu();
+                                                    }
+                                                });
 
                                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                                     ui.spacing_mut().item_spacing.x = 3.0;
@@ -301,38 +331,7 @@ pub fn show_content_editor(
                                                     );
                                                 });
                                             });
-                                        })
-                                        .response;
-
-                                    // Context menu preserved on every row
-                                    row_resp.context_menu(|ui| {
-                                        if pos > 0 && ui.button(tr(lang, "Move up")).clicked() {
-                                            swap_op = Some((raw_idx, audio_indices[pos - 1]));
-                                            ui.close_menu();
-                                        }
-                                        if pos + 1 < audio_indices.len() && ui.button(tr(lang, "Move down")).clicked() {
-                                            swap_op = Some((raw_idx, audio_indices[pos + 1]));
-                                            ui.close_menu();
-                                        }
-                                        let other_lbl = if *side_id == Side::A {
-                                            tr(lang, "Move to Side B")
-                                        } else {
-                                            tr(lang, "Move to Side A")
-                                        };
-                                        if ui.button(other_lbl).clicked() {
-                                            move_between = Some((*side_id, raw_idx));
-                                            ui.close_menu();
-                                        }
-                                        if ui.button(tr(lang, "Open file location...")).clicked() {
-                                            actions.push(ContentEditorAction::OpenFileLocation(meta.file.clone()));
-                                            ui.close_menu();
-                                        }
-                                        ui.separator();
-                                        if ui.button(tr(lang, "Remove")).clicked() {
-                                            remove_idx = Some(raw_idx);
-                                            ui.close_menu();
-                                        }
-                                    });
+                                        });
                                     ui.add_space(2.0);
                                 }
                             }

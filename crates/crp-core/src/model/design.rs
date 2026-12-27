@@ -258,10 +258,12 @@ impl fmt::Display for CassetteDesign {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CassetteDesignModel {
     pub design: CassetteDesign,
     pub case_color: RgbColor,
+    /// Optional custom case translucency (`0.0` = opaque, `1.0` = crystal clear). `None` uses the preset default.
+    pub case_translucency: Option<f32>,
     pub label_colors: Vec<RgbColor>,
     pub spool_color: RgbColor,
     pub text_color: RgbColor,
@@ -294,11 +296,35 @@ impl CassetteDesignModel {
         Self {
             design,
             case_color: RgbColor::from_hex(case_c),
+            case_translucency: None,
             label_colors: vec![RgbColor::from_hex(l0), RgbColor::from_hex(l1)],
             spool_color: RgbColor::from_hex(spool_c),
             text_color: RgbColor::from_hex(text_c),
             header_font_family: "Arial".to_string(),
             body_text_font_family: "Arial".to_string(),
+        }
+    }
+
+    /// Effective shell translucency (`0.0` = opaque, `1.0` = crystal clear).
+    pub fn effective_translucency(&self) -> f32 {
+        if let Some(t) = self.case_translucency {
+            t.clamp(0.0, 1.0)
+        } else {
+            match self.design.shell_style() {
+                ShellStyle::CrystalClear => 0.72,
+                ShellStyle::SmokedClear => 0.48,
+                _ => 0.0,
+            }
+        }
+    }
+
+    /// Shell material alpha derived from `effective_translucency()` (`1.0` opaque down to `0.22` clear).
+    pub fn shell_alpha(&self) -> f32 {
+        let t = self.effective_translucency();
+        if t <= 0.01 {
+            1.0
+        } else {
+            (1.0 - t * 0.78).clamp(0.22, 1.0)
         }
     }
 

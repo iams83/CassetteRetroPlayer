@@ -68,7 +68,7 @@ pub fn show_design_editor(
     ui.separator();
 
     let avail = ui.available_size();
-    let controls_w = 320.0f32.min(avail.x * 0.42);
+    let controls_w = 380.0f32.min(avail.x * 0.45);
     let preview_w = (avail.x - controls_w - 16.0).max(240.0);
     let preview_h = (avail.y - 12.0).max(220.0);
 
@@ -136,6 +136,8 @@ pub fn show_design_editor(
                                     .selectable_value(&mut cassette.design.design, d, d.java_name())
                                     .clicked()
                                 {
+                                    // Reset custom translucency override so the newly selected design uses its native shell style
+                                    cassette.design.case_translucency = None;
                                     changed = true;
                                 }
                             }
@@ -143,9 +145,25 @@ pub fn show_design_editor(
                     ui.end_row();
 
                     ui.label(tr(lang, "Case color:"));
-                    if color_picker(ui, &mut cassette.design.case_color) {
-                        changed = true;
-                    }
+                    ui.horizontal(|ui| {
+                        if color_picker(ui, &mut cassette.design.case_color) {
+                            changed = true;
+                        }
+                        ui.add_space(6.0);
+                        ui.label(tr(lang, "Translucency:"));
+                        let mut pct = (cassette.design.effective_translucency() * 100.0).round() as u8;
+                        let slider = egui::Slider::new(&mut pct, 0..=100)
+                            .suffix("%")
+                            .clamping(egui::SliderClamping::Always);
+                        if ui
+                            .add_sized([92.0, 20.0], slider)
+                            .on_hover_text(tr(lang, "Shell translucency (0% opaque - 100% clear)"))
+                            .changed()
+                        {
+                            cassette.design.case_translucency = Some(pct as f32 / 100.0);
+                            changed = true;
+                        }
+                    });
                     ui.end_row();
 
                     if cassette.design.label_colors.len() < 2 {
