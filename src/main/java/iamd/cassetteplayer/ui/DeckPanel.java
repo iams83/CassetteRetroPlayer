@@ -832,18 +832,13 @@ public class DeckPanel extends JComponent
 
         try
         {
-            g2.scale(pixels, pixels);
-            setQuality(g2);
-
-            g2.setPaint(new GradientPaint(0, 0, PANEL_TOP, 0, height, PANEL_BOTTOM));
-            g2.fillRect(0, 0, width, height);
-            g2.setColor(new Color(255, 255, 255, 28));
-            g2.drawLine(0, 0, width, 0);
-            g2.setColor(new Color(0, 0, 0, 120));
-            g2.drawLine(0, height - 1, width, height - 1);
-
             this.scale = getScaleFor(width);
             this.offsetX = Math.max(0, (width - REF_WIDTH * this.scale) / 2);
+
+            // Contributed by ro0tf1sh: cached brushed-metal plate with static VU meter faces
+            g2.drawImage(this.getPlate(this.still.getWidth(), this.still.getHeight(), pixels), 0, 0, null);
+            g2.scale(pixels, pixels);
+            setQuality(g2);
 
             g2.translate(this.offsetX, 0);
             g2.scale(this.scale, this.scale);
@@ -851,8 +846,6 @@ public class DeckPanel extends JComponent
             this.hits.clear();
 
             paintCounter(g2, 16, 8);
-            paintMeter(g2, 192, 8, "L");
-            paintMeter(g2, 362, 8, "R");
             paintDisplay(g2, 540, 8, 404, 30);
             paintSwitches(g2, 540, 44, 404);
             paintVolumeFader(g2, VOL_X, VOL_Y, VOL_W, VOL_H);
@@ -864,6 +857,97 @@ public class DeckPanel extends JComponent
         }
     }
 
+    private java.awt.image.BufferedImage plate = null;
+    private double plateScale = 0, plateOffset = 0;
+
+    /**
+     * Contributed by ro0tf1sh: brushed metal front plate with baked VU meter faces, glass reflection,
+     * needle pivot covers and unlit peak lamps. Computed once per panel size.
+     */
+    private java.awt.image.BufferedImage getPlate(int width, int height, double density)
+    {
+        if (this.plate != null && this.plate.getWidth() == width && this.plate.getHeight() == height
+                && this.plateScale == this.scale && this.plateOffset == this.offsetX)
+            return this.plate;
+
+        this.plateScale = this.scale;
+        this.plateOffset = this.offsetX;
+
+        java.util.Random random = new java.util.Random(11);
+        int[] pixels = new int[width * height];
+        final int streak = 48;
+        double[] noise = new double[width + streak];
+
+        for (int y = 0; y < height; y ++)
+        {
+            double share = height > 1 ? 1. * y / (height - 1) : 0;
+            double red = PANEL_TOP.getRed() + (PANEL_BOTTOM.getRed() - PANEL_TOP.getRed()) * share;
+            double green = PANEL_TOP.getGreen() + (PANEL_BOTTOM.getGreen() - PANEL_TOP.getGreen()) * share;
+            double blue = PANEL_TOP.getBlue() + (PANEL_BOTTOM.getBlue() - PANEL_TOP.getBlue()) * share;
+            double row = (random.nextDouble() - 0.5) * 5;
+            double sum = 0;
+
+            for (int x = 0; x < noise.length; x ++)
+            {
+                noise[x] = random.nextDouble() - 0.5;
+                if (x < streak)
+                    sum += noise[x];
+            }
+
+            for (int x = 0; x < width; x ++)
+            {
+                double value = row + sum / streak * 38 + (random.nextDouble() - 0.5) * 2.5;
+                sum += noise[x + streak] - noise[x];
+
+                int r = (int) Math.max(0, Math.min(255, Math.round(red + value)));
+                int g = (int) Math.max(0, Math.min(255, Math.round(green + value)));
+                int b = (int) Math.max(0, Math.min(255, Math.round(blue + value * 1.05)));
+
+                pixels[y * width + x] = (r << 16) | (g << 8) | b;
+            }
+        }
+
+        java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        image.setRGB(0, 0, width, height, pixels, 0, width);
+
+        Graphics2D g2 = image.createGraphics();
+        g2.setPaint(new GradientPaint(0, 0, new Color(255, 255, 255, 20), 0, height * 0.45f, new Color(255, 255, 255, 0)));
+        g2.fillRect(0, 0, width, height);
+        g2.setColor(new Color(255, 255, 255, 46));
+        g2.fillRect(0, 0, width, 1);
+        g2.setColor(new Color(255, 255, 255, 16));
+        g2.fillRect(0, 1, width, 1);
+        g2.setColor(new Color(0, 0, 0, 70));
+        g2.fillRect(0, height - 2, width, 1);
+        g2.setColor(new Color(0, 0, 0, 150));
+        g2.fillRect(0, height - 1, width, 1);
+
+        g2.scale(density, density);
+        setQuality(g2);
+        g2.translate(this.offsetX, 0);
+        g2.scale(this.scale, this.scale);
+
+        paintMeter(g2, 192, 8, "L");
+        paintMeter(g2, 362, 8, "R");
+
+        g2.dispose();
+
+        return this.plate = image;
+    }
+
+    /** Contributed by ro0tf1sh: soft phosphor glow around display and lit switch labels. */
+    static private void glow(Graphics2D g2, String text, double x, double y)
+    {
+        Color color = g2.getColor();
+        g2.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), 34));
+
+        for (double[] shift : new double[][] { { -1.1, 0 }, { 1.1, 0 }, { 0, -1.1 }, { 0, 1.1 }, { -0.8, -0.8 }, { 0.8, 0.8 }, { -0.8, 0.8 }, { 0.8, -0.8 } })
+            g2.drawString(text, (float) (x + shift[0]), (float) (y + shift[1]));
+
+        g2.setColor(color);
+        g2.drawString(text, (float) x, (float) y);
+    }
+
     static private Font font(int size, boolean bold)
     {
         return new Font(Font.SANS_SERIF, bold ? Font.BOLD : Font.PLAIN, size);
@@ -872,16 +956,31 @@ public class DeckPanel extends JComponent
     protected void label(Graphics2D g2, String text, double x, double y)
     {
         g2.setFont(font(9, true));
+        g2.setColor(new Color(0, 0, 0, 120));
+        g2.drawString(text, (float) x, (float) (y + 0.8));
         g2.setColor(TEXT_DIM);
         g2.drawString(text, (float) x, (float) y);
     }
 
     private void inset(Graphics2D g2, Shape shape, Color fill)
     {
+        Rectangle2D bounds = shape.getBounds2D();
+
+        g2.setStroke(new BasicStroke(1.4f));
+        g2.setColor(new Color(255, 255, 255, 34));
+        g2.draw(java.awt.geom.AffineTransform.getTranslateInstance(0, 1.1).createTransformedShape(shape));
+
         g2.setColor(fill);
         g2.fill(shape);
+
+        Shape oldClip = g2.getClip();
+        g2.clip(shape);
+        g2.setPaint(new GradientPaint(0, (float) bounds.getMinY(), new Color(0, 0, 0, 150), 0, (float) (bounds.getMinY() + 6), new Color(0, 0, 0, 0)));
+        g2.fill(shape);
+        g2.setClip(oldClip);
+
         g2.setStroke(new BasicStroke(1.2f));
-        g2.setColor(new Color(0, 0, 0, 170));
+        g2.setColor(new Color(0, 0, 0, 200));
         g2.draw(shape);
     }
 
@@ -909,11 +1008,17 @@ public class DeckPanel extends JComponent
 
         // Reset key
         Shape key = new Ellipse2D.Double(x + 3 * wheelWidth + 18, top + 6, 26, 26);
+        double knobX = x + 3 * wheelWidth + 31, knobY = top + 19;
 
-        g2.setPaint(new GradientPaint(0, (float) (top + 6), new Color(0x5b5e66), 0, (float) (top + 32), new Color(0x26272b)));
+        g2.setColor(new Color(0, 0, 0, 110));
+        g2.fill(new Ellipse2D.Double(knobX - 13.5, knobY - 11.5, 28, 28));
+        g2.setPaint(new GradientPaint(0, (float) (top + 6), new Color(0x777a82), 0, (float) (top + 32), new Color(0x1d1e21)));
         g2.fill(key);
+        g2.setPaint(new java.awt.RadialGradientPaint(new java.awt.geom.Point2D.Double(knobX - 3, knobY - 4), 15f,
+                new float[] { 0f, 1f }, new Color[] { new Color(0x62656d), new Color(0x2b2c31) }));
+        g2.fill(new Ellipse2D.Double(knobX - 10.5, knobY - 10.5, 21, 21));
         g2.setColor(KEY_DARK);
-        g2.setStroke(new BasicStroke(1.5f));
+        g2.setStroke(new BasicStroke(1.2f));
         g2.draw(key);
         label(g2, "RESET", x + 3 * wheelWidth + 14, top + 46);
 
@@ -997,8 +1102,12 @@ public class DeckPanel extends JComponent
 
     static final private double METER_WIDTH = 160, METER_HEIGHT = 116, METER_RADIUS = 118, METER_SWEEP = Math.toRadians(32);
     static final private double METER_FULL_SCALE = Math.pow(10, 3. / 20);
+    static final private Color PEAK_GLOW = new Color(229, 72, 77, 70), PEAK_SHINE = new Color(255, 255, 255, 170), PEAK_SHINE_OFF = new Color(255, 255, 255, 50);
+    static final private Color NEEDLE_COVER = new Color(0x1b1b1d), NEEDLE_COVER_EDGE = new Color(255, 255, 255, 26);
+    static final private double NEEDLE_COVER_HEIGHT = 9;
+    static final private BasicStroke NEEDLE_STROKE_BUTT = new BasicStroke(1.6f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND);
     static final private Color PEAK_OFF = new Color(0x7a1f22), NEEDLE = new Color(0x101010), NEEDLE_SHADOW = new Color(0, 0, 0, 50);
-    static final private BasicStroke NEEDLE_STROKE = new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND), NEEDLE_SHADOW_STROKE = new BasicStroke(2.2f);
+    static final private BasicStroke NEEDLE_SHADOW_STROKE = new BasicStroke(2.2f);
 
     private void paintMeter(Graphics2D g2, double x, double y, String name)
     {
@@ -1012,6 +1121,17 @@ public class DeckPanel extends JComponent
         Shape oldClip = g2.getClip();
 
         g2.clip(face);
+
+        // Warm backlight lamp from below + bezel shadows around top and sides
+        g2.setPaint(new java.awt.RadialGradientPaint(new java.awt.geom.Point2D.Double(x + width / 2, y + height + 10), (float) (width * 0.75),
+                new float[] { 0f, 1f }, new Color[] { new Color(255, 250, 225, 105), new Color(255, 250, 225, 0) }));
+        g2.fill(face);
+        g2.setPaint(new GradientPaint(0, (float) y, new Color(60, 40, 0, 70), 0, (float) (y + 12), new Color(60, 40, 0, 0)));
+        g2.fill(face);
+        g2.setPaint(new GradientPaint((float) x, 0, new Color(60, 40, 0, 40), (float) (x + 14), 0, new Color(60, 40, 0, 0)));
+        g2.fill(face);
+        g2.setPaint(new GradientPaint((float) (x + width), 0, new Color(60, 40, 0, 40), (float) (x + width - 14), 0, new Color(60, 40, 0, 0)));
+        g2.fill(face);
 
         // The needle turns around a point below the face
         double pivotX = x + width / 2, pivotY = y + height + 30, radius = METER_RADIUS;
@@ -1063,10 +1183,31 @@ public class DeckPanel extends JComponent
         g2.setFont(font(10, true));
         g2.drawString(name, (float) (x + 9), (float) (y + height - 9));
 
+        // Diagonal glass reflection across the VU face
+        Path2D glass = new Path2D.Double();
+        glass.moveTo(x, y);
+        glass.lineTo(x + width * 0.62, y);
+        glass.lineTo(x + width * 0.30, y + height);
+        glass.lineTo(x, y + height);
+        glass.closePath();
+        g2.setPaint(new GradientPaint((float) x, (float) y, new Color(255, 255, 255, 70),
+                (float) (x + width * 0.45), (float) (y + height * 0.5), new Color(255, 255, 255, 0)));
+        g2.fill(glass);
+
+        // Needle pivot cover + dark unlit peak lens (baked into plate)
+        g2.setColor(NEEDLE_COVER);
+        g2.fill(new RoundRectangle2D.Double(pivotX - 27, y + height - NEEDLE_COVER_HEIGHT, 54, NEEDLE_COVER_HEIGHT + 12, 12, 12));
+        g2.setColor(NEEDLE_COVER_EDGE);
+        g2.fill(new Rectangle2D.Double(pivotX - 21, y + height - NEEDLE_COVER_HEIGHT + 1, 42, 1));
+        g2.setColor(PEAK_OFF);
+        g2.fill(new Ellipse2D.Double(x + width - 18, y + height - 18, 9, 9));
+        g2.setColor(PEAK_SHINE_OFF);
+        g2.fill(new Ellipse2D.Double(x + width - 16.2, y + height - 16.4, 3.2, 2.6));
+
         g2.setClip(oldClip);
     }
 
-    /** What moves at a meter: the peak lamp and the needle. */
+    /** What moves at a meter: the peak lamp (when lit) and the needle emerging from its pivot cover. */
     private void paintMeterMoving(Graphics2D g2, double x, double y, int channel)
     {
         double width = METER_WIDTH, height = METER_HEIGHT;
@@ -1077,27 +1218,59 @@ public class DeckPanel extends JComponent
 
         boolean peak = System.nanoTime() < this.peakUntil[channel];
 
-        g2.setColor(peak ? RED : PEAK_OFF);
-        g2.fill(new Ellipse2D.Double(x + width - 18, y + height - 18, 9, 9));
+        if (peak)
+        {
+            g2.setColor(PEAK_GLOW);
+            g2.fill(new Ellipse2D.Double(x + width - 22, y + height - 22, 17, 17));
+            g2.setColor(RED);
+            g2.fill(new Ellipse2D.Double(x + width - 18, y + height - 18, 9, 9));
+            g2.setColor(PEAK_SHINE);
+            g2.fill(new Ellipse2D.Double(x + width - 16.2, y + height - 16.4, 3.2, 2.6));
+        }
 
         double position = Math.min(1.06, this.needle[channel] / METER_FULL_SCALE);
         double angle = -METER_SWEEP + 2 * METER_SWEEP * position;
+        double sin = Math.sin(angle), cos = Math.cos(angle);
+        double start = (30 + NEEDLE_COVER_HEIGHT) / cos, end = radius + 6;
 
         g2.setColor(NEEDLE_SHADOW);
         g2.setStroke(NEEDLE_SHADOW_STROKE);
-        g2.draw(new Line2D.Double(pivotX + 2, pivotY + 2, pivotX + 2 + Math.sin(angle) * (radius + 6), pivotY + 2 - Math.cos(angle) * (radius + 6)));
+        g2.draw(new Line2D.Double(pivotX + 2 + sin * (start + 2 / cos), pivotY + 2 - cos * (start + 2 / cos), pivotX + 2 + sin * end, pivotY + 2 - cos * end));
         g2.setColor(NEEDLE);
-        g2.setStroke(NEEDLE_STROKE);
-        g2.draw(new Line2D.Double(pivotX, pivotY, pivotX + Math.sin(angle) * (radius + 6), pivotY - Math.cos(angle) * (radius + 6)));
+        g2.setStroke(NEEDLE_STROKE_BUTT);
+        g2.draw(new Line2D.Double(pivotX + sin * start, pivotY - cos * start, pivotX + sin * end, pivotY - cos * end));
 
         g2.setClip(oldClip);
     }
 
-    /** The title under the head, as on the display of a late deck. */
+    /** The title under the head, with phosphor glow, fine scanlines and glass reflection. */
     private void paintDisplay(Graphics2D g2, double x, double y, double width, double height)
     {
         inset(g2, new RoundRectangle2D.Double(x, y, width, height, 6, 6), new Color(0x0c0f0c));
 
+        Shape glassShape = new RoundRectangle2D.Double(x, y, width, height, 6, 6);
+        Shape displayClip = g2.getClip();
+
+        try
+        {
+            g2.clip(glassShape);
+            this.paintDisplayText(g2, x, y, width, height);
+
+            g2.setColor(new Color(0, 0, 0, 46));
+            for (double line = y + 1; line < y + height; line += 2)
+                g2.fill(new Rectangle2D.Double(x, line, width, 0.7));
+
+            g2.setPaint(new GradientPaint(0, (float) y, new Color(255, 255, 255, 26), 0, (float) (y + height * 0.55), new Color(255, 255, 255, 0)));
+            g2.fill(new RoundRectangle2D.Double(x + 1, y + 1, width - 2, height * 0.5, 6, 6));
+        }
+        finally
+        {
+            g2.setClip(displayClip);
+        }
+    }
+
+    private void paintDisplayText(Graphics2D g2, double x, double y, double width, double height)
+    {
         Cassette cassette = this.libraryDataModel.getCurrentCassette();
 
         if (cassette == null)
@@ -1105,19 +1278,18 @@ public class DeckPanel extends JComponent
 
         if (isRecording())
         {
-            // the display of a deck while it records: the lamp, the length of the take, the source
             g2.setFont(new Font(Font.MONOSPACED, Font.BOLD, 14));
             g2.setColor(RED);
 
             String place = "REC " + cassette.getCurrentSide();
 
-            g2.drawString(place, (float) (x + 10), (float) (y + height / 2 + 5));
+            glow(g2, place, x + 10, y + height / 2 + 5);
 
             double left = x + 10 + g2.getFontMetrics().stringWidth(place) + 14;
 
             g2.setFont(font(14, true));
             g2.setColor(new Color(0xffd27a));
-            g2.drawString(fit(g2.getFontMetrics(), time(this.recorder.getSeconds()) + "   " + this.recorder.getSourceName(), x + width - 10 - left), (float) left, (float) (y + height / 2 + 5));
+            glow(g2, fit(g2.getFontMetrics(), time(this.recorder.getSeconds()) + "   " + this.recorder.getSourceName(), x + width - 10 - left), left, y + height / 2 + 5);
 
             return;
         }
@@ -1144,13 +1316,13 @@ public class DeckPanel extends JComponent
 
         g2.setFont(new Font(Font.MONOSPACED, Font.BOLD, 14));
         g2.setColor(AMBER);
-        g2.drawString(place, (float) (x + 10), (float) (y + height / 2 + 5));
+        glow(g2, place, x + 10, y + height / 2 + 5);
 
         double left = x + 10 + g2.getFontMetrics().stringWidth(place) + 14;
 
         g2.setFont(font(14, true));
         g2.setColor(new Color(0xffd27a));
-        g2.drawString(fit(g2.getFontMetrics(), text, x + width - 10 - left), (float) left, (float) (y + height / 2 + 5));
+        glow(g2, fit(g2.getFontMetrics(), text, x + width - 10 - left), left, y + height / 2 + 5);
     }
 
     static protected String fit(FontMetrics metrics, String text, double width)
@@ -1796,18 +1968,32 @@ public class DeckPanel extends JComponent
                 });
     }
 
-    /** A key of the panel. A lit key shows its label in amber. "<<" and ">>" are drawn as arrows. */
+    /** A key of the panel. A lit key shows its label in glowing amber. "<<" and ">>" are drawn as arrows. */
     protected void key(Graphics2D g2, double x, double y, double width, double height, String text, boolean lit, boolean enabled, String tip, Runnable action)
     {
         Shape shape = new RoundRectangle2D.Double(x, y, width, height, 5, 5);
 
-        g2.setPaint(new GradientPaint(0, (float) y, lit ? new Color(0x4a4333) : KEY, 0, (float) (y + height), lit ? new Color(0x2a2618) : new Color(0x232428)));
+        g2.setColor(new Color(0, 0, 0, 90));
+        g2.fill(new RoundRectangle2D.Double(x - 0.8, y - 0.2, width + 1.6, height + 2.2, 6, 6));
+
+        g2.setPaint(new GradientPaint(0, (float) y, lit ? new Color(0x554c38) : new Color(0x45474e), 0, (float) (y + height), lit ? new Color(0x262214) : new Color(0x1f2023)));
         g2.fill(shape);
+
+        if (lit)
+        {
+            g2.setPaint(new java.awt.RadialGradientPaint(new java.awt.geom.Point2D.Double(x + width / 2, y + height / 2), (float) Math.max(8, width * 0.6),
+                    new float[] { 0f, 1f }, new Color[] { new Color(255, 176, 0, 50), new Color(255, 176, 0, 0) }));
+            g2.fill(shape);
+        }
+
         g2.setStroke(new BasicStroke(1.1f));
         g2.setColor(KEY_DARK);
         g2.draw(shape);
-        g2.setColor(new Color(255, 255, 255, 26));
+        g2.setStroke(new BasicStroke(1f));
+        g2.setColor(new Color(255, 255, 255, 44));
         g2.draw(new Line2D.Double(x + 3, y + 1.2, x + width - 3, y + 1.2));
+        g2.setColor(new Color(0, 0, 0, 70));
+        g2.draw(new Line2D.Double(x + 3, y + height - 1.2, x + width - 3, y + height - 1.2));
 
         Color color = !enabled ? new Color(0x55575d) : lit ? AMBER : TEXT;
 
@@ -1815,7 +2001,6 @@ public class DeckPanel extends JComponent
 
         if (text.equals("<<") || text.equals(">>"))
         {
-            // Two triangles and a bar: wind to the next mark
             double direction = text.equals(">>") ? 1 : -1;
             double centerX = x + width / 2, centerY = y + height / 2;
 
@@ -1838,24 +2023,38 @@ public class DeckPanel extends JComponent
             g2.setFont(font(10, true));
 
             FontMetrics metrics = g2.getFontMetrics();
+            double textX = x + (width - metrics.stringWidth(text)) / 2., textY = y + height / 2 + metrics.getAscent() * 0.36;
 
-            g2.drawString(text, (float) (x + (width - metrics.stringWidth(text)) / 2.), (float) (y + height / 2 + metrics.getAscent() * 0.36));
+            if (lit && enabled)
+                glow(g2, text, textX, textY);
+            else
+                g2.drawString(text, (float) textX, (float) textY);
         }
 
         this.hits.add(new Hit(shape, tip, enabled ? action : null));
     }
 
-    /** A small lamp. */
+    /** A small glass-lens indicator lamp. */
     protected void lamp(Graphics2D g2, double x, double y, Color color, boolean on)
     {
-        g2.setColor(on ? color : new Color(color.getRed() / 4, color.getGreen() / 4, color.getBlue() / 4));
-        g2.fill(new Ellipse2D.Double(x, y, 8, 8));
-
         if (on)
         {
-            g2.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), 60));
-            g2.fill(new Ellipse2D.Double(x - 3, y - 3, 14, 14));
+            g2.setPaint(new java.awt.RadialGradientPaint(new java.awt.geom.Point2D.Double(x + 4, y + 4), 9f,
+                    new float[] { 0.3f, 1f }, new Color[] { new Color(color.getRed(), color.getGreen(), color.getBlue(), 110), new Color(color.getRed(), color.getGreen(), color.getBlue(), 0) }));
+            g2.fill(new Ellipse2D.Double(x - 5, y - 5, 18, 18));
         }
+
+        g2.setColor(new Color(0, 0, 0, 190));
+        g2.fill(new Ellipse2D.Double(x - 1, y - 1, 10, 10));
+
+        Color dark = new Color(color.getRed() / 4, color.getGreen() / 4, color.getBlue() / 4);
+        Color bright = new Color((color.getRed() + 255) / 2, (color.getGreen() + 255) / 2, (color.getBlue() + 255) / 2);
+
+        g2.setPaint(new java.awt.RadialGradientPaint(new java.awt.geom.Point2D.Double(x + 3.2, y + 3), 6f,
+                new float[] { 0f, 1f }, on ? new Color[] { bright, color } : new Color[] { dark.brighter(), dark }));
+        g2.fill(new Ellipse2D.Double(x, y, 8, 8));
+        g2.setColor(new Color(255, 255, 255, on ? 150 : 50));
+        g2.fill(new Ellipse2D.Double(x + 1.8, y + 1.5, 2.6, 2));
     }
 
     /** For tests: presses whatever lies at this place of the reference layout. Returns false if nothing is there. */
