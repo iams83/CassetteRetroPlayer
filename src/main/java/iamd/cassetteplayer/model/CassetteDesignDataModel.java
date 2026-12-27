@@ -73,7 +73,12 @@ public class CassetteDesignDataModel
 
     public void setLabelColor(Color[] color)
     {
-        this.labelColor = color;
+        // Contributed by ro0tf1sh: always two colours. Libraries written by version 0.1.2 carry only one,
+        // and the design editor and the two-coloured designs crashed on them.
+        Color first = color != null && color.length > 0 && color[0] != null ? color[0] : Color.white;
+        Color second = color != null && color.length > 1 && color[1] != null ? color[1] : first;
+
+        this.labelColor = new Color[] { first, second };
     }
 
     public Color getTextColor()

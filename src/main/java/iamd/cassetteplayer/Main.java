@@ -53,15 +53,21 @@ public class Main
 
     static public void main(String[] args) throws IOException
     {
-        try
+        if (System.getProperty("os.name", "").startsWith("Windows"))
         {
-            UIManager.setLookAndFeel("com.sun.java.swing.plaf.windows.WindowsLookAndFeel");
+            try
+            {
+                UIManager.setLookAndFeel("com.sun.java.swing.plaf.windows.WindowsLookAndFeel");
+            }
+            catch (ClassNotFoundException | InstantiationException
+                    | IllegalAccessException | UnsupportedLookAndFeelException e1)
+            {
+                e1.printStackTrace();
+            }
         }
-        catch (ClassNotFoundException | InstantiationException
-                | IllegalAccessException | UnsupportedLookAndFeelException e1)
-        {
-            e1.printStackTrace();
-        }
+
+        // Contributed by ro0tf1sh: silence noisy per-file INFO logs from jaudiotagger
+        java.util.logging.Logger.getLogger("org.jaudiotagger").setLevel(java.util.logging.Level.SEVERE);
 
         CassetteLibraryDataModel libraryDataModel = new CassetteLibraryDataModel();
 
@@ -144,9 +150,9 @@ public class Main
                 {
                     JPopupMenu menu = new JPopupMenu();
                     
-                    JMenuItem editDesignMenuItem = new JMenuItem("Edit case design...");
-                    JMenuItem editContentMenuItem = new JMenuItem("Edit content...");
-                    JMenuItem deleteMenuItem = new JMenuItem("Delete");
+                    JMenuItem editDesignMenuItem = new JMenuItem(Texts.t("Edit case design..."));
+                    JMenuItem editContentMenuItem = new JMenuItem(Texts.t("Edit content..."));
+                    JMenuItem deleteMenuItem = new JMenuItem(Texts.t("Delete"));
                     
                     menu.add(editDesignMenuItem);
                     

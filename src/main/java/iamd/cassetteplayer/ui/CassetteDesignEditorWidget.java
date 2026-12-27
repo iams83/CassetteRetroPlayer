@@ -1,5 +1,7 @@
 package iamd.cassetteplayer.ui;
 
+import iamd.cassetteplayer.Texts;
+
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
@@ -114,13 +116,13 @@ public class CassetteDesignEditorWidget extends JPanel
         
         BorderListPanelGenerator generatorPainter = new BorderListPanelGenerator(BorderLayout.NORTH);
         
-        generatorPainter.add(createComboBoxEditor(this.designComboEditor, "Design:", this, "design"));
-        generatorPainter.add(createColorEditor("Case color:", this,  "caseColor", this.caseColorEditor));
-        generatorPainter.add(createColorEditor("Label color:", this, new String[] { "labelColor0", "labelColor1" }, this.labelColorEditor));
-        generatorPainter.add(createColorEditor("Text color:", this,  "textColor", this.textColorEditor));
-        generatorPainter.add(createColorEditor("Spool color:", this, "spoolColor", this.spoolColorEditor));
-        generatorPainter.add(createComboBoxEditor(this.headerFontFamilyComboEditor, "Header font:", this, "headerFontFamily"));
-        generatorPainter.add(createComboBoxEditor(this.bodyTextFontFamilyComboEditor, "Text font:", this, "bodyTextFontFamily"));
+        generatorPainter.add(createComboBoxEditor(this.designComboEditor, Texts.t("Design:"), this, "design"));
+        generatorPainter.add(createColorEditor(Texts.t("Case color:"), this,  "caseColor", this.caseColorEditor));
+        generatorPainter.add(createColorEditor(Texts.t("Label color:"), this, new String[] { "labelColor0", "labelColor1" }, this.labelColorEditor));
+        generatorPainter.add(createColorEditor(Texts.t("Text color:"), this,  "textColor", this.textColorEditor));
+        generatorPainter.add(createColorEditor(Texts.t("Spool color:"), this, "spoolColor", this.spoolColorEditor));
+        generatorPainter.add(createComboBoxEditor(this.headerFontFamilyComboEditor, Texts.t("Header font:"), this, "headerFontFamily"));
+        generatorPainter.add(createComboBoxEditor(this.bodyTextFontFamilyComboEditor, Texts.t("Text font:"), this, "bodyTextFontFamily"));
         
         this.designComboEditor.addAttributeEditionListener(new AttributeEditorListener<CassetteDesign>()
         {
@@ -135,16 +137,16 @@ public class CassetteDesignEditorWidget extends JPanel
         TitledBorder painterBorder = new TitledBorder("Cassette");
         painterBorder.setTitleFont(painterBorder.getTitleFont().deriveFont(14.f).deriveFont(Font.BOLD));
         
-        TitledBorder sideABorder = new TitledBorder("Side A");
+        TitledBorder sideABorder = new TitledBorder(Texts.t("Side A"));
         sideABorder.setTitleFont(painterBorder.getTitleFont());
         
-        TitledBorder sideBBorder = new TitledBorder("Side B");
+        TitledBorder sideBBorder = new TitledBorder(Texts.t("Side B"));
         sideBBorder.setTitleFont(sideABorder.getTitleFont());
         
         BorderListPanelGenerator generator = new BorderListPanelGenerator(BorderLayout.NORTH);
         generator.add(componentWithBorder(componentWithBorder(generatorPainter.extractPanel(), painterBorder), new EmptyBorder(15, 15, 15, 15)));
 
-        JButton returnToLibraryButton = new JButton("Return");
+        JButton returnToLibraryButton = new JButton(Texts.t("Return"));
         returnToLibraryButton.addActionListener(new ActionListener()
         {
             @Override

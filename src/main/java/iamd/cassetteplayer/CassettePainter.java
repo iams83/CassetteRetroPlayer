@@ -76,6 +76,9 @@ public class CassettePainter
     static final private Point2D.Double SPOOL_CENTER = 
             new Point2D.Double(SPOOL_X_DECENTERING, SPOOL_Y);
     
+    /** Contributed by ro0tf1sh: tape brown, on the light inside of the shell seen through the window. */
+    static final private Color TAPE = new Color(0x3a2a22), TAPE_EDGE = new Color(0x1c1310), WINDOW_BACK = new Color(0xc9c5bb);
+    
     static final private Ellipse2D.Double SPOOL_CIRCLE = 
             new Ellipse2D.Double(- SPOOL_RADIUS, - SPOOL_RADIUS, 2 * SPOOL_RADIUS, 2 * SPOOL_RADIUS);
     
@@ -94,13 +97,36 @@ public class CassettePainter
 	static final private Shape LABEL_HOLE = createAdvancedSymmetricalShape(233, 158, 286, 32);
 
 	BufferedImage image;
+	private int imageX, imageY;
+	private double[] imageKey = new double[4];
     
     public BufferedImage createCassette(Dimension screenSize, AffineTransform tx2, CassetteDesignDataModel cassettePainterDataModel, CassetteSide cassetteSide, int rotation)
     {
-        if (this.image != null)
+        // Contributed by ro0tf1sh: cache sized to the cassette with scale and sub-pixel key so scrolling
+        // does not re-render every cassette on every frame.
+        double scaleX = tx2.getScaleX(), scaleY = tx2.getScaleY();
+        double fractionX = tx2.getTranslateX() - Math.floor(tx2.getTranslateX());
+        double fractionY = tx2.getTranslateY() - Math.floor(tx2.getTranslateY());
+
+        java.awt.Rectangle bounds = tx2.createTransformedShape(new Rectangle2D.Double(
+                -CASSETTE_IMAGE_SIZE.width / 2. - 8, -8, CASSETTE_IMAGE_SIZE.width + 16, CASSETTE_IMAGE_SIZE.height + 16)).getBounds();
+
+        this.imageX = bounds.x;
+        this.imageY = bounds.y;
+
+        if (this.image != null
+                && this.image.getWidth() == Math.max(1, bounds.width) && this.image.getHeight() == Math.max(1, bounds.height)
+                && Math.abs(scaleX - this.imageKey[0]) < 1e-9 && Math.abs(scaleY - this.imageKey[1]) < 1e-9
+                && Math.abs(fractionX - this.imageKey[2]) < 1e-3 && Math.abs(fractionY - this.imageKey[3]) < 1e-3)
             return this.image;
+
+        this.imageKey = new double[] { scaleX, scaleY, fractionX, fractionY };
+
+        AffineTransform imageTransform = AffineTransform.getTranslateInstance(-bounds.x, -bounds.y);
+        imageTransform.concatenate(tx2);
+        tx2 = imageTransform;
         
-        this.image = new BufferedImage(screenSize.width, screenSize.height, BufferedImage.TYPE_INT_RGB);
+        this.image = new BufferedImage(Math.max(1, bounds.width), Math.max(1, bounds.height), BufferedImage.TYPE_INT_RGB);
         
         Graphics2D g2 = this.image.createGraphics();
 
@@ -251,6 +277,10 @@ public class CassettePainter
             area.subtract(new Area(new Ellipse2D.Double(-SPOOL_X_DECENTERING - SPOOL_RADIUS, SPOOL_Y - SPOOL_RADIUS, 2 * SPOOL_RADIUS, 2 * SPOOL_RADIUS)));
             g2.setClip(tx2.createTransformedShape(area));
 
+            // Contributed by ro0tf1sh: light shell interior behind the window so dark tape remains visible
+            g2.setColor(WINDOW_BACK);
+            g2.fill(tx2.createTransformedShape(CENTER_RECT_CLIP));
+
             for (int i = 0; i < 2; i ++)
             {
                 AffineTransform sat = new AffineTransform();
@@ -259,9 +289,11 @@ public class CassettePainter
                 
                 g2.setStroke(new BasicStroke());
                 
-                g2.setColor(Color.DARK_GRAY);
+                g2.setColor(TAPE);
                 Ellipse2D.Double circle = new Ellipse2D.Double(- tapeSizes[i], - tapeSizes[i], 2 * tapeSizes[i], 2 * tapeSizes[i]);
                 g2.fill(tx2.createTransformedShape(sat.createTransformedShape(circle)));
+                g2.setColor(TAPE_EDGE);
+                g2.draw(tx2.createTransformedShape(sat.createTransformedShape(circle)));
                 
                 g2.setColor(cassettePainterDataModel.getSpoolColor());
                 Ellipse2D.Double baseCircle = new Ellipse2D.Double(- TAPE_MIN_SIZE, - TAPE_MIN_SIZE, 2 * TAPE_MIN_SIZE, 2 * TAPE_MIN_SIZE);
@@ -308,7 +340,7 @@ public class CassettePainter
             area3.subtract(new Area(CENTER_RECT_CLIP));
             g2.setClip(tx2.createTransformedShape(area3));
 
-            g2.drawImage(bufferedImage, 0, 0, null);
+            g2.drawImage(bufferedImage, this.imageX, this.imageY, null);
             
             g2.setClip(null);
 

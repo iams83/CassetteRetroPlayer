@@ -1,5 +1,7 @@
 package iamd.cassetteplayer.ui;
 
+import iamd.cassetteplayer.Texts;
+
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
@@ -119,8 +121,8 @@ public class CassetteContentEditorWidget extends JPanel
         tableB.setModel(this.tableModelB);
 
         BorderListPanelGenerator generatorA = new BorderListPanelGenerator(BorderLayout.NORTH);
-        generatorA.add(createTextLineEditor(headerLineEditorA, "Header line:", this, "headerLineA"));
-        generatorA.add(createTextLineEditor(bodyTextEditorA,   "Body text:",   this, "bodyTextA"));
+        generatorA.add(createTextLineEditor(headerLineEditorA, Texts.t("Header line:"), this, "headerLineA"));
+        generatorA.add(createTextLineEditor(bodyTextEditorA,   Texts.t("Body text:"),   this, "bodyTextA"));
 
         BorderListPanelGenerator tableAGenerator = new BorderListPanelGenerator(BorderLayout.NORTH);
         tableAGenerator.add(tableA.getTableHeader());
@@ -128,8 +130,8 @@ public class CassetteContentEditorWidget extends JPanel
         generatorA.add(componentWithBorder(componentWithBorder(tableAGenerator.extractPanel(), new LineBorder(Color.LIGHT_GRAY)), new EmptyBorder(2, 2, 2, 2)));
         
         BorderListPanelGenerator generatorB = new BorderListPanelGenerator(BorderLayout.NORTH);
-        generatorB.add(createTextLineEditor(headerLineEditorB, "Header line:", this, "headerLineB"));
-        generatorB.add(createTextLineEditor(bodyTextEditorB,   "Body text:",   this, "bodyTextB"));
+        generatorB.add(createTextLineEditor(headerLineEditorB, Texts.t("Header line:"), this, "headerLineB"));
+        generatorB.add(createTextLineEditor(bodyTextEditorB,   Texts.t("Body text:"),   this, "bodyTextB"));
 
         BorderListPanelGenerator tableBGenerator = new BorderListPanelGenerator(BorderLayout.NORTH);
         tableBGenerator.add(tableB.getTableHeader());
@@ -139,10 +141,10 @@ public class CassetteContentEditorWidget extends JPanel
         TitledBorder painterBorder = new TitledBorder("Cassette");
         painterBorder.setTitleFont(painterBorder.getTitleFont().deriveFont(14.f).deriveFont(Font.BOLD));
         
-        TitledBorder sideABorder = new TitledBorder("Side A");
+        TitledBorder sideABorder = new TitledBorder(Texts.t("Side A"));
         sideABorder.setTitleFont(painterBorder.getTitleFont());
         
-        TitledBorder sideBBorder = new TitledBorder("Side B");
+        TitledBorder sideBBorder = new TitledBorder(Texts.t("Side B"));
         sideBBorder.setTitleFont(sideABorder.getTitleFont());
         
         JPanel generator = new JPanel(new GridLayout(2, 1));
@@ -168,7 +170,7 @@ public class CassetteContentEditorWidget extends JPanel
                     {
                         JPopupMenu menu = new JPopupMenu();
                         
-                        JMenuItem moveUpMenuItem = new JMenuItem("Move up");
+                        JMenuItem moveUpMenuItem = new JMenuItem(Texts.t("Move up"));
                         moveUpMenuItem.setEnabled(row > 0 || table == tableB);
                         moveUpMenuItem.addActionListener(new ActionListener()
                         {
@@ -192,7 +194,7 @@ public class CassetteContentEditorWidget extends JPanel
                         });
                         menu.add(moveUpMenuItem);
 
-                        JMenuItem moveDownMenuItem = new JMenuItem("Move down");
+                        JMenuItem moveDownMenuItem = new JMenuItem(Texts.t("Move down"));
                         moveDownMenuItem.setEnabled(row < table.getRowCount() || table == tableA);
                         moveDownMenuItem.addActionListener(new ActionListener()
                         {
@@ -216,7 +218,7 @@ public class CassetteContentEditorWidget extends JPanel
                         });
                         menu.add(moveDownMenuItem);
                         
-                        JMenuItem removeMenuItem = new JMenuItem("Remove");
+                        JMenuItem removeMenuItem = new JMenuItem(Texts.t("Remove"));
                         removeMenuItem.addActionListener(new ActionListener()
                         {
                             @Override
@@ -239,7 +241,7 @@ public class CassetteContentEditorWidget extends JPanel
                         });
                         menu.add(removeMenuItem);
                         
-                        JMenuItem openFileLocationMenuItem = new JMenuItem("Open file location...");
+                        JMenuItem openFileLocationMenuItem = new JMenuItem(Texts.t("Open file location..."));
                         openFileLocationMenuItem.addActionListener(new ActionListener()
                         {
                             @Override
@@ -247,9 +249,11 @@ public class CassetteContentEditorWidget extends JPanel
                             {
                                 try
                                 {
-                                    System.out.println("EXPLORE \"" + track.file.file + "\""); //$NON-NLS-1$ //$NON-NLS-2$
-                                    
-                                    Runtime.getRuntime().exec("explorer.exe /select,\"" + track.file.file + "\""); //$NON-NLS-1$ //$NON-NLS-2$
+                                    // Contributed by ro0tf1sh: use the system file manager across OSes
+                                    if (System.getProperty("os.name", "").startsWith("Windows"))
+                                        Runtime.getRuntime().exec(new String[] { "explorer.exe", "/select," + track.file.file });
+                                    else if (track.file.file != null && track.file.file.getParentFile() != null)
+                                        java.awt.Desktop.getDesktop().open(track.file.file.getParentFile());
                                 }
                                 catch(IOException e1)
                                 {
@@ -268,7 +272,7 @@ public class CassetteContentEditorWidget extends JPanel
         tableA.addMouseListener(tableMouseListener);
         tableB.addMouseListener(tableMouseListener);
         
-        new FileDrop(tableA, new FileDrop.Listener()
+        if (!java.awt.GraphicsEnvironment.isHeadless()) new FileDrop(tableA, new FileDrop.Listener()
         {
             @Override
             public void filesDropped(File[] files)
@@ -288,7 +292,7 @@ public class CassetteContentEditorWidget extends JPanel
             }
         });
         
-        new FileDrop(tableB, new FileDrop.Listener()
+        if (!java.awt.GraphicsEnvironment.isHeadless()) new FileDrop(tableB, new FileDrop.Listener()
         {
             @Override
             public void filesDropped(File[] files)
@@ -308,7 +312,7 @@ public class CassetteContentEditorWidget extends JPanel
             }
         });
         
-        JButton returnToLibraryButton = new JButton("Return");
+        JButton returnToLibraryButton = new JButton(Texts.t("Return"));
         returnToLibraryButton.addActionListener(new ActionListener()
         {
             @Override

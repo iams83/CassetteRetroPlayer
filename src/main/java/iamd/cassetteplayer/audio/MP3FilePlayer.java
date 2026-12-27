@@ -59,8 +59,6 @@ public class MP3FilePlayer
         
         if (file != null)
         {
-        	System.out.println("Creating MP3FilePlayer instance for " + file);
-        	
             AudioFile f = AudioFileIO.read(file);
             Tag tag = f.getTag();
             this.file = file;
@@ -91,9 +89,7 @@ public class MP3FilePlayer
 
                 this.bitrate = bitrate;
                 this.channels = ah.getChannels();
-
-                // TODO: This is not working correctly
-                this.frameTime = ah.getTrackLength() / ah.getSampleRateAsNumber();
+                this.frameTime = ah.getPreciseTrackLength() / ah.getNoOfSamples();
             }
         }
         else
@@ -141,10 +137,15 @@ public class MP3FilePlayer
             for (int i = 0; i < this.currentFrame - 1; i ++)
                 this.player.skipFrame();
             
+            final int firstFrame = this.currentFrame, lastFrame = this.frameCount;
+
             this.thread = new Thread()
             {
                 public void run()
                 {
+                    // Contributed by ro0tf1sh: keep thread/player references to detect a stop/restart race
+                    final Thread self = this;
+                    final AudioPlayer player = MP3FilePlayer.this.player;
                     CassettePlayerDataModel.Listener playerDataModelListener = null;
                     
                     try
@@ -179,7 +180,7 @@ public class MP3FilePlayer
                         if (masterGain != -2)
                         	playerDataModelListener.onMasterGainChanged(masterGain);
                         
-                        MP3FilePlayer.this.player.play(MP3FilePlayer.this.frameCount - MP3FilePlayer.this.currentFrame);
+                        player.play(lastFrame - firstFrame);
                         
                         inputStream.close();
                         
@@ -188,6 +189,10 @@ public class MP3FilePlayer
                             @Override
                             public void run()
                             {
+                                // Contributed by ro0tf1sh: ignore stale end-of-track notice from a stopped run
+                                if (MP3FilePlayer.this.thread != self)
+                                    return;
+
                                 try
                                 {
                                     MP3FilePlayer.this.stop();
@@ -204,6 +209,12 @@ public class MP3FilePlayer
                                 }
                             }
                         });
+                    }
+                    catch (RuntimeException e1)
+                    {
+                        // Contributed by ro0tf1sh: stopped while the audio device was still being set up
+                        if (MP3FilePlayer.this.thread == self)
+                            throw e1;
                     }
                     catch (JavaLayerException | IOException e1)
                     {

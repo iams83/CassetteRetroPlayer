@@ -57,16 +57,13 @@ public class Cassette
         CassetteSide sideA = this.sides[Side.A.ordinal()] = new CassetteSide(Side.A);
         CassetteSide sideB = this.sides[Side.B.ordinal()] = new CassetteSide(Side.B);
 
-        int sideASideBFrameDiff = sideA.getTotalFrameCount() - sideB.getTotalFrameCount();
-        
+        // Contributed by ro0tf1sh: balance sides by playing time, not by the number of frames
         while (!audioFilesList.isEmpty())
         {
-            if (sideASideBFrameDiff <= 0)
+            if (sideA.getDurationSeconds() <= sideB.getDurationSeconds())
                 sideA.getAudioPlayers().add(MP3FilePlayerWrapper.createFromFile(playerDataModel, audioFilesList.removeFirst()));
             else
                 sideB.getAudioPlayers().add(0, MP3FilePlayerWrapper.createFromFile(playerDataModel, audioFilesList.removeLast()));
-            
-            sideASideBFrameDiff = sideA.getTotalFrameCount() - sideB.getTotalFrameCount();
         }
         
         this.initialize();
@@ -105,25 +102,28 @@ public class Cassette
         sideA.getAudioPlayers().removeIf(noiseSelector);
         sideB.getAudioPlayers().removeIf(noiseSelector);
         
-        int sideASideBFrameDiff = sideA.getTotalFrameCount() - sideB.getTotalFrameCount();
-        
-        while (sideASideBFrameDiff < 0)
+        // Contributed by ro0tf1sh: make both sides equal in playing time (filling shorter side with blank tape)
+        CassetteSide shorter = sideA.getDurationSeconds() <= sideB.getDurationSeconds() ? sideA : sideB;
+        CassetteSide longer = shorter == sideA ? sideB : sideA;
+        int blankFrames = (int) Math.round((longer.getDurationSeconds() - shorter.getDurationSeconds()) / BLANK_FRAME_SECONDS);
+
+        while (blankFrames > 0)
         {
-            sideA.getAudioPlayers().add(MP3FilePlayerWrapper.createNoise(this.playerDataModel, -sideASideBFrameDiff));
-            
-            sideASideBFrameDiff = sideA.getTotalFrameCount() - sideB.getTotalFrameCount();
-        }
-        
-        while (sideASideBFrameDiff > 0)
-        {
-            sideB.getAudioPlayers().add(MP3FilePlayerWrapper.createNoise(this.playerDataModel, sideASideBFrameDiff));
-            
-            sideASideBFrameDiff = sideA.getTotalFrameCount() - sideB.getTotalFrameCount();
+            MP3FilePlayerWrapper blank = MP3FilePlayerWrapper.createNoise(this.playerDataModel, blankFrames);
+
+            if (blank.getTotalFrameCount() <= 0)
+                break;
+
+            shorter.getAudioPlayers().add(blank);
+            blankFrames -= blank.getTotalFrameCount();
         }
         
         sideA.initialize();
         sideB.initialize();
     }
+
+    /** Length of a frame of the blank tape (MP3 at 44.1 kHz). */
+    static final private double BLANK_FRAME_SECONDS = 1152. / 44100;
 
     public CassetteSide getCassetteSide(Side side)
     {
@@ -206,11 +206,14 @@ public class Cassette
 
     public void reverse() throws IOException, InterruptedException
     {
-        int currentFrame = this.getCurrentFrame();
-        
+        // Contributed by ro0tf1sh: turning the cassette keeps the place on the tape in time
+        double played = this.getCurrentCassetteSide().getPositionSeconds();
+
         this.currentSide = this.currentSide.reverse();
 
-        this.setCurrentFrame(this.getTotalFrameCount() - currentFrame);
+        CassetteSide side = this.getCurrentCassetteSide();
+
+        this.setCurrentFrame(side.getFrameAtSeconds(side.getDurationSeconds() - played));
     }
 
     public CassetteDesignDataModel getDesignDataModel()
@@ -221,7 +224,8 @@ public class Cassette
     public Shape paint(Graphics2D g2, Dimension size, AffineTransform tx2, Side side, int rotation)
     {
         return this.cassettePainter.paintCassette(g2, size, tx2, this.designDataModel, 
-                this.getCassetteSide(side), this.getCurrentFrame(), this.getTotalFrameCount(), rotation);
+                this.getCassetteSide(side), (int) Math.round(this.getCurrentCassetteSide().getPositionSeconds() * 100),
+                Math.max(1, (int) Math.round(this.getCurrentCassetteSide().getDurationSeconds() * 100)), rotation);
     }
 
     public void invalidateCache()

@@ -24,9 +24,12 @@ public class CassetteSide
         this.side = side;
     }
     
+    /** Contributed by ro0tf1sh: one listener for the life of the side, see MP3FilePlayerWrapper.addListener. */
+    private MP3FilePlayerWrapper.Listener audioPlayerListener = null;
+
     public void initialize()
     {
-        MP3FilePlayerWrapper.Listener audioPlayerListener = new MP3FilePlayerWrapper.Listener()
+        if (this.audioPlayerListener == null) this.audioPlayerListener = new MP3FilePlayerWrapper.Listener()
         {
             @Override
             public void onStop()
@@ -323,6 +326,88 @@ public class CassetteSide
             
             frame -= audioPlayer.getTotalFrameCount();
         }
+    }
+
+    // ---- Contributed by ro0tf1sh: helpers for duration, position, counter and track search ----
+
+    /** Index of the track under the head. The filler noise at the end of the shorter side counts as a track. */
+    public int getCurrentTrackIndex()
+    {
+        return Math.min(this.currentAudioPlayer, Math.max(0, this.audioPlayers.size() - 1));
+    }
+
+    /** Index of the track that contains this frame of the side. */
+    public int getTrackIndexAt(int frame)
+    {
+        int start = 0;
+
+        for (int i = 0; i < this.audioPlayers.size(); i ++)
+        {
+            start += this.audioPlayers.get(i).getTotalFrameCount();
+
+            if (frame < start)
+                return i;
+        }
+
+        return Math.max(0, this.audioPlayers.size() - 1);
+    }
+
+    /** First frame of a track on this side. */
+    public int getTrackStartFrame(int index)
+    {
+        int frame = 0;
+
+        for (int i = 0; i < index && i < this.audioPlayers.size(); i ++)
+            frame += this.audioPlayers.get(i).getTotalFrameCount();
+
+        return frame;
+    }
+
+    /** Length of the side in seconds, exact (tracks may have frames of different length). */
+    public double getDurationSeconds()
+    {
+        double seconds = 0;
+
+        for (MP3FilePlayerWrapper player : this.audioPlayers)
+            seconds += player.getFrameSeconds() * player.getTotalFrameCount();
+
+        return seconds;
+    }
+
+    /** The frame of this side that lies this many seconds from its start. */
+    public int getFrameAtSeconds(double seconds)
+    {
+        int frame = 0;
+
+        for (MP3FilePlayerWrapper player : this.audioPlayers)
+        {
+            double frameSeconds = player.getFrameSeconds();
+            int frames = player.getTotalFrameCount();
+
+            if (seconds <= frameSeconds * frames)
+                return frame + Math.max(0, Math.min(frames, (int) Math.round(seconds / frameSeconds)));
+
+            seconds -= frameSeconds * frames;
+            frame += frames;
+        }
+
+        return frame;
+    }
+
+    /** Position of the head on this side in seconds. */
+    public double getPositionSeconds()
+    {
+        double seconds = 0;
+
+        for (int i = 0; i < this.currentAudioPlayer && i < this.audioPlayers.size(); i ++)
+            seconds += this.audioPlayers.get(i).getFrameSeconds() * this.audioPlayers.get(i).getTotalFrameCount();
+
+        MP3FilePlayerWrapper audioPlayer = this.getAudioPlayer();
+
+        if (audioPlayer != null)
+            seconds += audioPlayer.getFrameSeconds() * audioPlayer.getCurrentFrame();
+
+        return seconds;
     }
 
     public int getDurationAsSecs()

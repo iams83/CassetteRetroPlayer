@@ -27,7 +27,9 @@ public class MP3FilePlayerWrapper
 
     public void addListener(Listener listener)
     {
-        this.listeners.add(listener);
+        // Contributed by ro0tf1sh: avoid duplicate listeners when a side is re-initialized
+        if (!this.listeners.contains(listener))
+            this.listeners.add(listener);
     }
     
 	final private MP3FilePlayer.Listener defaultListener = new MP3FilePlayer.Listener()
@@ -290,6 +292,10 @@ public class MP3FilePlayerWrapper
 
 	public int getCurrentFrame() 
 	{
+		// Contributed by ro0tf1sh: do not open an unplayed track just to query its frame position
+		if (this.actualMp3FilePlayer == null && this.cachedData != null)
+			return this.cachedData.isCurrentFrameSet() ? this.cachedData.getCurrentFrame() : 0;
+
 		return this.getActualMP3FilePlayer().getCurrentFrame();
 	}
 
@@ -317,6 +323,18 @@ public class MP3FilePlayerWrapper
 	public double getTrackLength() 
 	{
 		return this.getCachedData().trackLength;
+	}
+
+	/** Contributed by ro0tf1sh: seconds per frame of this track (filler noise is MP3 at 44.1 kHz). */
+	public double getFrameSeconds()
+	{
+		if (this.file == null)
+			return 1152. / 44100;
+
+		MP3CachedData data = this.getCachedData();
+		int frames = data.getTotalFrameCount();
+
+		return frames > 0 && data.trackLength > 0 ? data.trackLength / frames : 1152. / 44100;
 	}
 
 	public String getTrackLengthAsString()

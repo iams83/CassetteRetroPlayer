@@ -1,5 +1,8 @@
 package iamd.cassetteplayer.ui;
 
+import iamd.cassetteplayer.Texts;
+import java.io.BufferedInputStream;
+
 import java.awt.Dimension;
 import java.awt.GridLayout;
 import java.awt.Image;
@@ -58,13 +61,20 @@ public class CassettePlayerButtonWidget extends JPanel
     {
         try
         {
+            // Contributed by ro0tf1sh: -Dcassette.silent=true disables clicks for headless tests
+            if (Boolean.getBoolean("cassette.silent"))
+                throw new IllegalStateException("silent");
+
             this.clip = AudioSystem.getClip();
             
-            this.clip.open(AudioSystem.getAudioInputStream(Main.class.getResourceAsStream("buttons/button14.wav")));
+            this.clip.open(AudioSystem.getAudioInputStream(new BufferedInputStream(Main.class.getResourceAsStream("buttons/button14.wav"))));
         }
         catch (Exception exc)
         {
-            exc.printStackTrace(System.out);
+            this.clip = null;
+
+            if (!(exc instanceof IllegalStateException))
+                exc.printStackTrace(System.out);
         }
     }    
     
@@ -85,7 +95,7 @@ public class CassettePlayerButtonWidget extends JPanel
         
         BufferedImage ejectIcon = ImageIO.read(Main.class.getResourceAsStream("buttons/eject.png"));
         ejectButton = new CustomJButton(new ImageIcon(ejectIcon.getScaledInstance(32, 32, Image.SCALE_SMOOTH)));
-        ejectButton.setToolTipText("EJECT - Go to library");
+        ejectButton.setToolTipText(Texts.t("EJECT - Go to library"));
         ejectButton.setFocusable(false);
         this.add(ejectButton);
 

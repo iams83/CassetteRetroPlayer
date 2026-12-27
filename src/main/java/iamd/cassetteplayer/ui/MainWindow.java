@@ -1,5 +1,7 @@
 package iamd.cassetteplayer.ui;
 
+import iamd.cassetteplayer.Texts;
+
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
@@ -40,11 +42,11 @@ public class MainWindow extends JPanel
 
         JPanel libraryPanelContainerGenerator = new JPanel(new BorderLayout());
         libraryPanelContainerGenerator.add(this.libraryWidget);
-        libraryPanelContainerGenerator.add(new TipJLabel("Tip: Left-click on cassette to play it. Right-click for additional options", true), BorderLayout.NORTH);
+        libraryPanelContainerGenerator.add(new TipJLabel(Texts.t("Tip: Left-click on cassette to play it. Right-click for additional options"), true), BorderLayout.NORTH);
         
         BorderListPanelGenerator playerPanelContainerGenerator = new BorderListPanelGenerator(BorderLayout.NORTH);
-        playerPanelContainerGenerator.add(this.masterVolumeError = new TipJLabel("Error: master volume adjustment is not available.", new Color(0xfdc1c5), false));
-        playerPanelContainerGenerator.add(new TipJLabel("Tip: Use mouse wheel to adjust master volume.", true));
+        playerPanelContainerGenerator.add(this.masterVolumeError = new TipJLabel(Texts.t("Error: master volume adjustment is not available."), new Color(0xfdc1c5), false));
+        playerPanelContainerGenerator.add(new TipJLabel(Texts.t("Tip: Use mouse wheel to adjust master volume."), true));
 
         JPanel playerPanel = new JPanel(new BorderLayout());
         playerPanel.add(playerPanelContainerGenerator.extractPanel(this.playerWidget));
