@@ -63,6 +63,59 @@ public class Main
     /** Strong reference so java.util.logging does not GC and reset the log level. */
     private static final Logger JAUDIOTAGGER_LOGGER = Logger.getLogger("org.jaudiotagger");
 
+    /** Contributed by ro0tf1sh: a take has ended; puts the file on the cassette as the last track of the side. */
+    static void recordingEnded(MainWindow main, CassetteLibraryDataModel libraryDataModel, CassettePlayerDataModel playerDataModel,
+            Cassette cassette, Cassette.Side side, File file, String error)
+    {
+        if (file != null)
+        {
+            try
+            {
+                CassetteSide[] sides = { cassette.getCassetteSide(Cassette.Side.A), cassette.getCassetteSide(Cassette.Side.B) };
+                String[] headers = { sides[0].getHeaderLine(), sides[1].getHeaderLine() };
+                String[] bodies = { sides[0].getBodyText(), sides[1].getBodyText() };
+
+                cassette.stop();
+                cassette.addTracks(side, new File[] { file });
+
+                CassetteSide recorded = cassette.getCassetteSide(side);
+                ArrayList<iamd.cassetteplayer.audio.MP3FilePlayerWrapper> tracks = recorded.getAudioPlayersWithNoNoise();
+                String title = tracks.get(tracks.size() - 1).getTitle();
+
+                for (int i = 0; i < 2; i ++)
+                {
+                    String body = bodies[i];
+
+                    if (sides[i] == recorded && title != null)
+                        body = body == null || body.isEmpty() ? title : body + " - " + title;
+
+                    sides[i].setPrintedText(headers[i], body);
+                }
+
+                if (cassette.getCurrentSide() == side)
+                    cassette.setCurrentFrame(recorded.getTrackStartFrame(tracks.size() - 1) + 1);
+
+                cassette.invalidateCache();
+                CassetteLibrarySerialization.save(libraryDataModel);
+            }
+            catch (IOException | JavaLayerException | InterruptedException | CannotReadException | TagException | ReadOnlyFileException | InvalidAudioFrameException | RuntimeException e)
+            {
+                error = "The recording is stored in " + file + ", but could not be put on the cassette: " + e;
+            }
+        }
+
+        main.lastRecordingError = error;
+        main.repaint();
+
+        if (error != null)
+        {
+            System.err.println("Recording: " + error);
+
+            if (!java.awt.GraphicsEnvironment.isHeadless())
+                JOptionPane.showMessageDialog(main, error, Texts.t("Recording"), JOptionPane.WARNING_MESSAGE);
+        }
+    }
+
     /**
      * Contributed by ro0tf1sh: connects the window, the transport and the deck.
      */
@@ -73,6 +126,7 @@ public class Main
         // Contributed by ro0tf1sh: noises of the mechanism, track search and auto reverse
         sounds.setEnabled(main.deckSettings.isSounds());
         Loudness.setEnabled(main.deckSettings.isLevelling());
+        main.recorder.setMicrophone(main.deckSettings.isMicrophone());
 
         /** Frame the track search winds to, -1 while nobody searches. */
         final int[] searchTarget = { -1 };
@@ -460,6 +514,14 @@ public class Main
             @Override
             public void onButtonClicked(Status status)
             {
+                // Contributed by ro0tf1sh: while a take runs, every transport key only ends the take
+                if (main.recorder.isRecording())
+                {
+                    main.recorder.stop();
+                    SwingUtilities.invokeLater(() -> main.playerButtonWidget.popAllButtons());
+                    return;
+                }
+
                 // Contributed by ro0tf1sh: any transport key ends track search; play resets auto-reverse cycle
                 searchTarget[0] = -1;
 
@@ -506,6 +568,13 @@ public class Main
             @Override
             public void onPauseClicked()
             {
+                if (main.recorder.isRecording())
+                {
+                    main.recorder.stop();
+                    SwingUtilities.invokeLater(() -> main.playerButtonWidget.popAllButtons());
+                    return;
+                }
+
                 try
                 {
                     Cassette currentCassette = libraryDataModel.getCurrentCassette();
@@ -539,6 +608,8 @@ public class Main
             @Override
             public void onEjectClicked()
             {
+                main.recorder.stop();
+
                 try
                 {
                     Cassette currentCassette = libraryDataModel.getCurrentCassette();
@@ -575,6 +646,13 @@ public class Main
             @Override
             public void onReverseClicked()
             {
+                if (main.recorder.isRecording())
+                {
+                    main.recorder.stop();
+                    SwingUtilities.invokeLater(() -> main.playerButtonWidget.popAllButtons());
+                    return;
+                }
+
                 try
                 {
                     Cassette currentCassette = libraryDataModel.getCurrentCassette();
@@ -618,6 +696,12 @@ public class Main
                 if (cassette == null)
                     return;
 
+                if (main.recorder.isRecording())
+                {
+                    main.recorder.stop();
+                    return;
+                }
+
                 CassetteSide side = cassette.getCurrentCassetteSide();
                 int frame = cassette.getCurrentFrame();
                 int index = side.getTrackIndexAt(frame);
@@ -660,6 +744,7 @@ public class Main
             {
                 sounds.setEnabled(main.deckSettings.isSounds());
                 Loudness.setEnabled(main.deckSettings.isLevelling());
+                main.recorder.setMicrophone(main.deckSettings.isMicrophone());
                 measureLoudness(libraryDataModel, libraryDataModel.getCurrentCassette());
                 measureLoudness(libraryDataModel, null);
             }
@@ -681,7 +766,68 @@ public class Main
             {
                 main.playerWidget.setCaseShown(!main.playerWidget.isCaseShown());
             }
+
+            @Override
+            public void onRecordKey()
+            {
+                if (main.recorder.isRecording())
+                {
+                    main.recorder.stop();
+                    return;
+                }
+
+                final Cassette cassette = libraryDataModel.getCurrentCassette();
+
+                if (cassette == null || playerDataModel.getStatus() == Status.MENU)
+                    return;
+
+                try
+                {
+                    searchTarget[0] = -1;
+                    playerDataModel.setStatus(Status.STOP);
+                    cassette.stop();
+                    rewinder.stop();
+                    main.playerButtonWidget.popAllButtons();
+
+                    final Cassette.Side side = cassette.getCurrentSide();
+                    String name = cassette.getCassetteSide(Cassette.Side.A).getHeaderLine();
+                    java.util.Date now = new java.util.Date();
+                    java.util.Map<String, String> tags = new java.util.LinkedHashMap<String, String>();
+
+                    tags.put("title", "Recording " + new java.text.SimpleDateFormat("dd.MM.yyyy HH:mm").format(now));
+                    tags.put("album", name == null ? "" : name);
+                    tags.put("date", new java.text.SimpleDateFormat("yyyy-MM-dd").format(now));
+
+                    File folder = iamd.cassetteplayer.audio.Recorder.getFolder(name);
+                    String stamp = new java.text.SimpleDateFormat("yyyy-MM-dd HH.mm.ss").format(now);
+                    File target = new File(folder, stamp + ".flac");
+
+                    for (int i = 2; target.exists() || new File(folder, target.getName() + ".part").exists(); i ++)
+                        target = new File(folder, stamp + " (" + i + ").flac");
+
+                    main.recorder.start(target, tags, new iamd.cassetteplayer.audio.Recorder.Listener()
+                    {
+                        @Override
+                        public void onRecordingEnded(File file, double seconds, String error)
+                        {
+                            recordingEnded(main, libraryDataModel, playerDataModel, cassette, side, file, error);
+                        }
+                    });
+                }
+                catch (IOException | InterruptedException e)
+                {
+                    recordingEnded(main, libraryDataModel, playerDataModel, cassette, cassette.getCurrentSide(), null, e.getMessage());
+                }
+            }
         });
+
+        // Contributed by ro0tf1sh: media keys and media applet of the desktop (MPRIS on Linux)
+        main.mediaKeys = new MediaKeys(word -> onMediaKey(main, libraryDataModel, playerDataModel, word));
+
+        Timer mediaTimer = new Timer(400, e -> main.mediaKeys.update(getMediaState(main, libraryDataModel, playerDataModel)));
+
+        mediaTimer.setRepeats(true);
+        mediaTimer.start();
 
         main.designEditorWidget.addListener(new CassetteDesignEditorWidget.Listener()
         {
@@ -738,6 +884,12 @@ public class Main
         if (main.getSelectedPanel() != CardPanel.LIBRARY && main.getSelectedPanel() != CardPanel.PLAYER)
             return;
 
+        if (main.recorder.isRecording())
+        {
+            JOptionPane.showMessageDialog(main, Texts.t("End the recording first."), Texts.t("Find a track"), JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+
         TrackSearch.Hit hit = new SearchDialog(SwingUtilities.getWindowAncestor(main),
                 query -> TrackSearch.find(libraryDataModel.getCassettes(), query, SearchDialog.LIMIT)).ask();
 
@@ -753,7 +905,7 @@ public class Main
     {
         Cassette[] cassettes = libraryDataModel.getCassettes();
 
-        if (hit.cassetteIndex >= cassettes.length || cassettes[hit.cassetteIndex] != hit.cassette
+        if (main.recorder.isRecording() || hit.cassetteIndex >= cassettes.length || cassettes[hit.cassetteIndex] != hit.cassette
                 || hit.trackIndex >= hit.cassette.getCassetteSide(hit.side).getAudioPlayers().size())
             return false;
 
@@ -834,6 +986,86 @@ public class Main
         }
     }
 
+    /** Contributed by ro0tf1sh: what the desktop is told about the player, see MediaKeys. */
+    static public MediaKeys.State getMediaState(MainWindow main, CassetteLibraryDataModel libraryDataModel, CassettePlayerDataModel playerDataModel)
+    {
+        MediaKeys.State state = new MediaKeys.State();
+        Cassette cassette = libraryDataModel.getCurrentCassette();
+        Status status = playerDataModel.getStatus();
+
+        if (cassette == null || status == Status.MENU)
+            return state;
+
+        CassetteSide side = cassette.getCurrentCassetteSide();
+        int index = side.getCurrentTrackIndex();
+
+        state.loaded = true;
+        state.status = status == Status.PLAY && !main.playerButtonWidget.isPaused() ? "Playing" : "Paused";
+        state.album = TrackSearch.getName(cassette) + " (" + side.getSide().name() + ")";
+        state.loop = main.deckSettings.getAutoReverse() == DeckSettings.AutoReverse.LOOP ? "Playlist" : "None";
+
+        if (index >= 0 && index < side.getAudioPlayers().size())
+        {
+            iamd.cassetteplayer.audio.MP3FilePlayerWrapper track = side.getAudioPlayers().get(index);
+
+            state.track = System.identityHashCode(track) & 0x7fffffff;
+            state.length = track.getTotalFrameCount() * track.getFrameSeconds();
+            state.position = Math.max(0, (side.getCurrentFrame() - side.getTrackStartFrame(index)) * track.getFrameSeconds());
+
+            if (track.file == null)
+            {
+                state.title = Texts.t("Blank tape");
+            }
+            else
+            {
+                String title = track.getTitle(), artist = track.getArtist();
+
+                state.title = title == null || title.trim().isEmpty() ? track.file.getName() : title.trim();
+                state.artist = artist == null ? "" : artist.trim();
+            }
+        }
+
+        return state;
+    }
+
+    /** Contributed by ro0tf1sh: handles desktop MPRIS actions (play, pause, playpause, stop, next, previous, raise). */
+    static public void onMediaKey(MainWindow main, CassetteLibraryDataModel libraryDataModel, CassettePlayerDataModel playerDataModel, String word)
+    {
+        if (word.equals("raise"))
+        {
+            java.awt.Window window = SwingUtilities.getWindowAncestor(main);
+
+            if (window != null)
+                window.toFront();
+
+            return;
+        }
+
+        if (main.getSelectedPanel() != CardPanel.PLAYER || libraryDataModel.getCurrentCassette() == null || main.recorder.isRecording())
+            return;
+
+        boolean playing = playerDataModel.getStatus() == Status.PLAY && !main.playerButtonWidget.isPaused();
+
+        if (word.equals("next") || word.equals("previous"))
+        {
+            main.deckPanel.press(word.equals("next") ? "Track search forward" : "Track search back");
+        }
+        else if (word.equals("stop") || (playing && (word.equals("pause") || word.equals("playpause"))))
+        {
+            main.playerButtonWidget.doClick(Status.STOP);
+
+            if (main.playerButtonWidget.isPaused())
+                main.playerButtonWidget.togglePause();
+        }
+        else if (!playing && (word.equals("play") || word.equals("playpause")))
+        {
+            main.playerButtonWidget.doClick(Status.PLAY);
+
+            if (main.playerButtonWidget.isPaused())
+                main.playerButtonWidget.togglePause();
+        }
+    }
+
     static public void main(String[] args) throws IOException
     {
         if (System.getProperty("os.name", "").startsWith("Windows"))
@@ -876,6 +1108,7 @@ public class Main
             @Override
             public void windowClosing(WindowEvent e)
             {
+                main.recorder.stopAndWait();
                 CassetteLibrarySerialization.save(libraryDataModel);
             }
         });
@@ -937,6 +1170,10 @@ public class Main
                     else if (e.getKeyCode() == KeyEvent.VK_I || e.getKeyCode() == KeyEvent.VK_INSERT)
                     {
                         main.playerWidget.setCaseShown(!main.playerWidget.isCaseShown());
+                    }
+                    else if (e.getKeyCode() == KeyEvent.VK_R)
+                    {
+                        main.deckPanel.press("Record");
                     }
                     else if (e.getKeyCode() == KeyEvent.VK_0 || e.getKeyCode() == KeyEvent.VK_NUMPAD0)
                     {

@@ -103,6 +103,7 @@ public class DeckPanel extends JComponent
     final protected DeckSettings settings;
     final protected TapeMachine tapeMachine;
     private java.util.function.BooleanSupplier caseShown = null;
+    private iamd.cassetteplayer.audio.Recorder recorder = null;
 
     private double scale = 1, offsetX = 0;
 
@@ -566,6 +567,25 @@ public class DeckPanel extends JComponent
         if (cassette == null)
             return;
 
+        if (isRecording())
+        {
+            // the display of a deck while it records: the lamp, the length of the take, the source
+            g2.setFont(new Font(Font.MONOSPACED, Font.BOLD, 14));
+            g2.setColor(RED);
+
+            String place = "REC " + cassette.getCurrentSide();
+
+            g2.drawString(place, (float) (x + 10), (float) (y + height / 2 + 5));
+
+            double left = x + 10 + g2.getFontMetrics().stringWidth(place) + 14;
+
+            g2.setFont(font(14, true));
+            g2.setColor(new Color(0xffd27a));
+            g2.drawString(fit(g2.getFontMetrics(), time(this.recorder.getSeconds()) + "   " + this.recorder.getSourceName(), x + width - 10 - left), (float) left, (float) (y + height / 2 + 5));
+
+            return;
+        }
+
         CassetteSide side = cassette.getCurrentCassetteSide();
         ArrayList<MP3FilePlayerWrapper> tracks = side.getAudioPlayers();
         int music = side.getAudioPlayersWithNoNoise().size();
@@ -702,18 +722,44 @@ public class DeckPanel extends JComponent
         paintRecord(g2, x + 330, y + 44);
     }
 
+    /** The recorder behind the record key. Without one the key stays dark. */
+    public void setRecorder(iamd.cassetteplayer.audio.Recorder recorder)
+    {
+        this.recorder = recorder;
+    }
+
     /** How long the running take is, 0 without one: counter and time run with it. */
     private double getTakeSeconds()
     {
-        return 0;
+        return isRecording() ? Math.max(0, this.recorder.getSeconds()) : 0;
     }
 
-    /** Record key with its lamp (wired in Phase 5). */
+    private boolean isRecording()
+    {
+        return this.recorder != null && this.recorder.isRecording();
+    }
+
+    /** Record key with its lamp, at the right end of the second row. */
     private void paintRecord(Graphics2D g2, double x, double y)
     {
+        boolean recording = isRecording();
+        boolean loaded = this.playerDataModel.getStatus() != CassettePlayerDataModel.Status.MENU && this.libraryDataModel.getCurrentCassette() != null;
+        boolean available = this.recorder != null && this.recorder.isAvailable();
+        boolean blink = (System.nanoTime() / 400_000_000L) % 2 == 0;
+        String tip;
+
+        if (!available)
+            tip = "(off) Record: needs ffmpeg";
+        else if (!loaded)
+            tip = "(off) Record: put a cassette into the deck first";
+        else if (recording)
+            tip = "Recording: press again (or stop) to end the take";
+        else
+            tip = "Record " + (this.settings.isMicrophone() ? "the microphone" : "what the computer is playing") + " onto this side of the cassette, as a new track at its end";
+
         label(g2, "RECORD", x, y + 9);
 
-        key(g2, x + 50, y + 13, 24, 22, this.settings.isMicrophone() ? "MIC" : "PC", this.settings.isMicrophone(), false,
+        key(g2, x + 50, y + 13, 24, 22, this.settings.isMicrophone() ? "MIC" : "PC", this.settings.isMicrophone(), available && !recording,
                 "Source of a take: " + (this.settings.isMicrophone() ? "the microphone (the default input of the computer)" : "what the computer is playing")
                 + ". Press to change", new Runnable()
         {
@@ -725,7 +771,7 @@ public class DeckPanel extends JComponent
             }
         });
 
-        key(g2, x, y + 13, 34, 22, "REC", false, false, "(off) Record: needs ffmpeg", new Runnable()
+        key(g2, x, y + 13, 34, 22, "REC", recording, available && loaded, tip, new Runnable()
         {
             @Override
             public void run()
@@ -737,7 +783,7 @@ public class DeckPanel extends JComponent
 
         Shape lamp = new java.awt.geom.Ellipse2D.Double(x + 38, y + 20, 8, 8);
 
-        g2.setColor(new Color(0x3a1517));
+        g2.setColor(recording && (blink || this.recorder.isStopping()) ? RED : new Color(0x3a1517));
         g2.fill(lamp);
         g2.setStroke(new BasicStroke(1f));
         g2.setColor(new Color(0, 0, 0, 170));

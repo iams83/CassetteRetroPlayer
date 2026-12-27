@@ -36,6 +36,11 @@ public class MainWindow extends JPanel
     final public DeckPanel deckPanel;
     final public MechanicSounds mechanicSounds = new MechanicSounds();
     final public TapeMachine tapeMachine = TapeMachine.locate();
+    final public iamd.cassetteplayer.audio.Recorder recorder = new iamd.cassetteplayer.audio.Recorder();
+    /** Why the last take was not kept, or null. */
+    public volatile String lastRecordingError = null;
+    /** Contributed by ro0tf1sh: the media keys of the desktop (MPRIS on Linux), set when wired. */
+    public iamd.cassetteplayer.MediaKeys mediaKeys = null;
 
     public MainWindow(CassetteLibraryDataModel libraryDataModel, CassettePlayerDataModel playerDataModel) throws IOException
     {
@@ -48,6 +53,8 @@ public class MainWindow extends JPanel
         this.playerButtonWidget = new CassettePlayerButtonWidget(playerDataModel);
         this.deckPanel = new DeckPanel(libraryDataModel, playerDataModel, this.deckSettings, this.tapeMachine);
         this.deckPanel.setCaseShown(() -> this.playerWidget.isCaseShown());
+        this.deckPanel.setRecorder(this.recorder);
+        this.playerWidget.setRecording(() -> this.recorder.isRecording());
 
         JPanel libraryPanelContainerGenerator = new JPanel(new BorderLayout());
         libraryPanelContainerGenerator.add(this.libraryWidget);
