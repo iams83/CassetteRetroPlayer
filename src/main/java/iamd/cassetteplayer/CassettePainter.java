@@ -1,844 +1,315 @@
 package iamd.cassetteplayer;
 
-import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
-import java.awt.RenderingHints;
+import java.awt.Paint;
+import java.awt.Rectangle;
 import java.awt.Shape;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Area;
 import java.awt.geom.Ellipse2D;
-import java.awt.geom.Line2D;
-import java.awt.geom.Path2D;
 import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferInt;
+import java.io.File;
 import java.io.IOException;
-import java.util.ArrayList;
 
 import javax.imageio.ImageIO;
 
 import iamd.cassetteplayer.model.CassetteDesignDataModel;
+import iamd.cassetteplayer.render3d.CassetteMesh3D;
+import iamd.cassetteplayer.render3d.ObjExporter3D;
+import iamd.cassetteplayer.render3d.SoftwareRenderer3D;
 import iamd.cassetteplayer.ui.CassettePlayerWidget;
-import iamd.shapetoobj.ObjFile;
-import iamd.shapetoobj.ShapeToObj;
-import iamd.shapetoobj.ShapeToObj.ShapeCycle;
 import iamd.ui.ScopedAffineTransform;
-import utils.Matrix4x4;
 
+/**
+ * Pure-3D cassette renderer backed by {@link CassetteMesh3D} and {@link SoftwareRenderer3D}.
+ * The exact same 3D triangle mesh is rendered at rest, during the 180-degree left-to-right flip,
+ * and exported verbatim to Wavefront .obj/.mtl via {@link ObjExporter3D}.
+ */
 public class CassettePainter
 {
-	static final public Dimension CASSETTE_IMAGE_SIZE = new Dimension(792, 496);
+    static final public Dimension CASSETTE_IMAGE_SIZE = new Dimension(792, 496);
 
     static final public BufferedImage CASSETTE_IMAGE;
 
-    static 
+    static
     {
         try
         {
             CASSETTE_IMAGE = ImageIO.read(CassettePlayerWidget.class.getResourceAsStream("cassette.png"));
         }
-        catch(IOException e)
+        catch (IOException e)
         {
             throw new RuntimeException(e);
         }
     }
-    
-    static final private Shape CASSETTE_OUTLINE = createAdvancedSymmetricalShape(385, 0, 483, 52);
 
-    static final private RoundRectangle2D.Double LEFT_LATERAL = new RoundRectangle2D.Double(370, 303, 20, 125, 15, 15);
-    static final private RoundRectangle2D.Double RIGHT_LATERAL = new RoundRectangle2D.Double(-391, 303, 20, 125, 15, 15);
+    static final private Shape CASSETTE_OUTLINE = new RoundRectangle2D.Double(-385, 0, 770, 483, 52, 52);
 
-    static final private Path2D.Double CASSETTE_TRAPEZOID = new Path2D.Double();
-    {
-        CASSETTE_TRAPEZOID.moveTo(230, 378);
-        CASSETTE_TRAPEZOID.lineTo(260, 483);
-        CASSETTE_TRAPEZOID.lineTo(-260, 483);
-        CASSETTE_TRAPEZOID.lineTo(-230, 378);
-        CASSETTE_TRAPEZOID.lineTo(230, 378);
-    }
-    
-    static final private Shape TRAPEZOID_HOLES[] = new Shape[]
-    {
-        new Ellipse2D.Double(165, 437, 36, 36),
-        new Ellipse2D.Double(-202, 437, 36, 36),
-        new RoundRectangle2D.Double(89, 425, 30, 30, 20, 20),
-        new RoundRectangle2D.Double(-120, 425, 30, 30, 20, 20)
-    };
-    
     static final private double SPOOL_X_DECENTERING = 158.5;
     static final private double SPOOL_Y = 221;
     static final private double SPOOL_RADIUS = 44.5;
-    static final private double TAPE_MIN_SIZE = 90, TAPE_MAX_SIZE = 160;
-
-    static final private Point2D.Double SPOOL_CENTER = 
-            new Point2D.Double(SPOOL_X_DECENTERING, SPOOL_Y);
-    
-    /** Contributed by ro0tf1sh: tape brown, on the light inside of the shell seen through the window. */
-    static final private Color TAPE = new Color(0x3a2a22), TAPE_EDGE = new Color(0x1c1310), WINDOW_BACK = new Color(0xc9c5bb);
-    
-    static final private Ellipse2D.Double SPOOL_CIRCLE = 
-            new Ellipse2D.Double(- SPOOL_RADIUS, - SPOOL_RADIUS, 2 * SPOOL_RADIUS, 2 * SPOOL_RADIUS);
-    
-    static final private Rectangle2D.Double CENTER_RECT_CLIP = new Rectangle2D.Double(- 158 / 2, 182, 158, 81);
-
-    static final private Point2D[] SCREW_CENTERS = new Point2D[] { new Point2D.Double(   0, 408),
-			 new Point2D.Double( 360,  23),
-			 new Point2D.Double(-360,  23),
-			 new Point2D.Double( 360, 460),
-			 new Point2D.Double(-360, 460), };
-
-    static final private double SCREW_RADIUS = 12.5;
-    
-    static final private Shape LABEL_OUTLINE = createAdvancedSymmetricalShape(349, 33, 364, 32);
-
-	static final private Shape LABEL_HOLE = createAdvancedSymmetricalShape(233, 158, 286, 32);
-
-	BufferedImage image;
-
-    // Contributed by ro0tf1sh: precomputed static areas and clip cache to avoid rebuilding Area on every frame
-    static final private Area AROUND_SPOOLS, SHELL, MOVING_PARTS;
+    static final private Rectangle2D.Double CENTER_RECT_CLIP = new Rectangle2D.Double(-158 / 2.0, 182, 158, 81);
+    static final private Area MOVING_PARTS;
 
     static
     {
-        Area leftSpool = new Area(new Ellipse2D.Double(SPOOL_X_DECENTERING - SPOOL_RADIUS, SPOOL_Y - SPOOL_RADIUS, 2 * SPOOL_RADIUS, 2 * SPOOL_RADIUS));
-        Area rightSpool = new Area(new Ellipse2D.Double(-SPOOL_X_DECENTERING - SPOOL_RADIUS, SPOOL_Y - SPOOL_RADIUS, 2 * SPOOL_RADIUS, 2 * SPOOL_RADIUS));
-
-        AROUND_SPOOLS = new Area(new Rectangle2D.Double(-CASSETTE_IMAGE_SIZE.width, 0, 2 * CASSETTE_IMAGE_SIZE.width, CASSETTE_IMAGE_SIZE.height));
-        AROUND_SPOOLS.subtract(leftSpool);
-        AROUND_SPOOLS.subtract(rightSpool);
-
-        SHELL = new Area(CASSETTE_OUTLINE);
-        SHELL.subtract(leftSpool);
-        SHELL.subtract(rightSpool);
-
-        for (Shape trapozoidHole : TRAPEZOID_HOLES)
-            SHELL.subtract(new Area(trapozoidHole));
-
-        SHELL.subtract(new Area(CENTER_RECT_CLIP));
-
-        // What changes while the tape runs: the reels and the tape behind the window
-        MOVING_PARTS = new Area(CENTER_RECT_CLIP);
+        Area leftSpool = new Area(new Ellipse2D.Double(SPOOL_X_DECENTERING - SPOOL_RADIUS - 4, SPOOL_Y - SPOOL_RADIUS - 4,
+                2 * (SPOOL_RADIUS + 4), 2 * (SPOOL_RADIUS + 4)));
+        Area rightSpool = new Area(new Ellipse2D.Double(-SPOOL_X_DECENTERING - SPOOL_RADIUS - 4, SPOOL_Y - SPOOL_RADIUS - 4,
+                2 * (SPOOL_RADIUS + 4), 2 * (SPOOL_RADIUS + 4)));
+        MOVING_PARTS = new Area(new Rectangle2D.Double(CENTER_RECT_CLIP.x - 4, CENTER_RECT_CLIP.y - 4,
+                CENTER_RECT_CLIP.width + 8, CENTER_RECT_CLIP.height + 8));
         MOVING_PARTS.add(leftSpool);
         MOVING_PARTS.add(rightSpool);
     }
 
-    private java.awt.Rectangle movingBounds = null;
+    // Persistent 3D mesh for this cassette (shared between rendering and OBJ export)
+    private CassetteMesh3D mesh3D = null;
+    private boolean appearanceDirty = true;
 
-    final private Shape[] clips = new Shape[4];
-    final private String[] clipKeys = new String[4];
+    // Cached 2x-supersampled static 3D buffers for ultra-fast partial updates during playback
+    private SoftwareRenderer3D.RenderBuffer staticBuf = null;
+    private SoftwareRenderer3D.RenderBuffer workBuf = null;
+    private BufferedImage displayImage = null;
+    private int cachedW = -1, cachedH = -1;
+    private double cachedScale = -1, cachedLocalCx = -1, cachedLocalCy = -1;
+    private Cassette.Side cachedSide = null;
+    private int lastRenderedRotation = Integer.MIN_VALUE;
 
-    private Shape getClip(int index, Shape outerClip, AffineTransform tx2, Shape shape)
+    // Reusable 1x buffer for 60 FPS 3D flip animation
+    private SoftwareRenderer3D.RenderBuffer flipBuf = null;
+    private BufferedImage flipImage = null;
+
+    private Rectangle movingBounds = null;
+
+    public Rectangle getMovingBounds()
     {
-        java.awt.geom.Rectangle2D outer = outerClip == null ? null : outerClip.getBounds2D();
-        String key = tx2.getScaleX() + " " + tx2.getShearX() + " " + tx2.getShearY() + " " + tx2.getScaleY() + " " + tx2.getTranslateX() + " " + tx2.getTranslateY()
-                + " " + (outer == null ? "" : outer.getX() + " " + outer.getY() + " " + outer.getWidth() + " " + outer.getHeight());
-
-        if (!key.equals(this.clipKeys[index]) || (outerClip != null && !(outerClip instanceof java.awt.geom.Rectangle2D)))
-        {
-            Area area = new Area(tx2.createTransformedShape(shape));
-
-            if (outerClip != null)
-                area.intersect(new Area(outerClip));
-
-            if (outerClip != null && !(outerClip instanceof java.awt.geom.Rectangle2D))
-                return area;
-
-            this.clips[index] = area;
-            this.clipKeys[index] = key;
-        }
-
-        return this.clips[index];
-    }
-
-    public java.awt.Rectangle getMovingBounds()
-    {
-        return this.movingBounds == null ? null : new java.awt.Rectangle(this.movingBounds);
-    }
-
-	private int imageX, imageY;
-	private double[] imageKey = new double[4];
-    
-    public BufferedImage createCassette(Dimension screenSize, AffineTransform tx2, CassetteDesignDataModel cassettePainterDataModel, CassetteSide cassetteSide, int rotation)
-    {
-        // Contributed by ro0tf1sh: cache sized to the cassette with scale and sub-pixel key so scrolling
-        // does not re-render every cassette on every frame.
-        double scaleX = tx2.getScaleX(), scaleY = tx2.getScaleY();
-        double fractionX = tx2.getTranslateX() - Math.floor(tx2.getTranslateX());
-        double fractionY = tx2.getTranslateY() - Math.floor(tx2.getTranslateY());
-
-        java.awt.Rectangle bounds = tx2.createTransformedShape(new Rectangle2D.Double(
-                -CASSETTE_IMAGE_SIZE.width / 2. - 8, -8, CASSETTE_IMAGE_SIZE.width + 16, CASSETTE_IMAGE_SIZE.height + 16)).getBounds();
-
-        this.imageX = bounds.x;
-        this.imageY = bounds.y;
-
-        if (this.image != null
-                && this.image.getWidth() == Math.max(1, bounds.width) && this.image.getHeight() == Math.max(1, bounds.height)
-                && Math.abs(scaleX - this.imageKey[0]) < 1e-9 && Math.abs(scaleY - this.imageKey[1]) < 1e-9
-                && Math.abs(fractionX - this.imageKey[2]) < 1e-3 && Math.abs(fractionY - this.imageKey[3]) < 1e-3)
-            return this.image;
-
-        this.imageKey = new double[] { scaleX, scaleY, fractionX, fractionY };
-
-        AffineTransform imageTransform = AffineTransform.getTranslateInstance(-bounds.x, -bounds.y);
-        imageTransform.concatenate(tx2);
-        tx2 = imageTransform;
-        
-        this.image = new BufferedImage(Math.max(1, bounds.width), Math.max(1, bounds.height), BufferedImage.TYPE_INT_RGB);
-        
-        Graphics2D g2 = this.image.createGraphics();
-
-        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-        g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-        g2.setRenderingHint(RenderingHints.KEY_COLOR_RENDERING, RenderingHints.VALUE_COLOR_RENDER_QUALITY);
-        g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
-        g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
-        
-        g2.setStroke(new BasicStroke());
-        
-        g2.setColor(cassettePainterDataModel.getLateralColor());
-        g2.fill(tx2.createTransformedShape(LEFT_LATERAL));
-        g2.fill(tx2.createTransformedShape(RIGHT_LATERAL));
-
-        g2.setColor(cassettePainterDataModel.getCaseColor());
-        g2.fill(tx2.createTransformedShape(CASSETTE_OUTLINE));
-        
-        g2.setColor(Color.white);
-        g2.fill(tx2.createTransformedShape(LABEL_OUTLINE));
-
-        g2.setColor(cassettePainterDataModel.getCaseColor());
-        g2.fill(tx2.createTransformedShape(createAdvancedSymmetricalShape(350, 32, 362, 32)));
-
-        g2.setColor(cassettePainterDataModel.getTrapezoidColor());
-        g2.fill(tx2.createTransformedShape(CASSETTE_TRAPEZOID));
-
-        Shape labelHole = LABEL_HOLE;
-        Shape labelOutline = createAdvancedSymmetricalShape(340, 38, 357, 32);
-        
-        Area area2 = new Area(CASSETTE_OUTLINE);
-        area2.subtract(new Area(labelHole));
-        g2.setClip(tx2.createTransformedShape(area2));
-        g2.clip(tx2.createTransformedShape(labelOutline));
-
-        try (ScopedAffineTransform sat = new ScopedAffineTransform(tx2))
-        {
-            tx2.translate(-340, 38);
-            
-            cassettePainterDataModel.paintLabel(g2, tx2, cassetteSide, 680, 320);
-        }
-        
-        g2.setClip(null);
-
-        g2.setStroke(new BasicStroke((int) (2 * tx2.getScaleX())));
-        
-        g2.setColor(Color.black);
-        g2.draw(tx2.createTransformedShape(labelHole));
-        g2.draw(tx2.createTransformedShape(labelOutline));
-
-        g2.setStroke(new BasicStroke((int) (11 * tx2.getScaleX())));
-        
-        g2.setColor(cassettePainterDataModel.getSpoolColor());
-        
-        g2.setClip(null);
-
-        g2.setStroke(new BasicStroke((int) (2 * tx2.getScaleX())));
-        
-        // Central screw
-        for (Point2D p : SCREW_CENTERS)
-        {
-	        createScrew(g2, tx2, p.getX(), p.getY(), SCREW_RADIUS);
-        }
-
-        g2.setColor(Color.black);
-        
-        g2.draw(tx2.createTransformedShape(CASSETTE_TRAPEZOID));
-        
-        for (Shape trapozoidHole : TRAPEZOID_HOLES)
-            g2.draw(tx2.createTransformedShape(trapozoidHole));
-
-        g2.setColor(Color.white);
-        g2.draw(tx2.createTransformedShape(new Line2D.Double(-230, 378, 230, 378)));
-        g2.draw(tx2.createTransformedShape(new Line2D.Double(-230, 378, -260, 483)));
-
-        g2.dispose();
-        
-        return this.image;
-    }
-    
-    public Shape paintCassette(Graphics2D g2, Dimension screenSize, AffineTransform tx2, CassetteDesignDataModel cassettePainterDataModel, CassetteSide cassetteSide, int currentFrame, int frameCount, int rotation)
-    {
-        // Contributed by ro0tf1sh: respect outer clip so partial repaints only redraw moving parts
-        final Shape outerClip = g2.getClip();
-
-        try (ScopedAffineTransform gast = new ScopedAffineTransform(tx2))
-        {
-            tx2.translate(CASSETTE_IMAGE_SIZE.getWidth() / 2, 7);
-
-            this.movingBounds = tx2.createTransformedShape(MOVING_PARTS).getBounds();
-            this.movingBounds.grow(3, 3);
-
-            for (int i = 0; i < 2; i ++)
-            {
-                try (ScopedAffineTransform sat = new ScopedAffineTransform(tx2))
-                {
-                    tx2.translate((i == 0 ? 1 : -1) * SPOOL_CENTER.getX(), SPOOL_CENTER.getY());
-    
-                    g2.setClip(this.getClip(i, outerClip, tx2, SPOOL_CIRCLE));
-    
-                    double radius = 42;
-                    Ellipse2D.Double circle = new Ellipse2D.Double(-radius, -radius, 2 * radius, 2 * radius);
-                    
-                    g2.setColor(Color.black);
-                    g2.setStroke(new BasicStroke((int) (13 * tx2.getScaleX())));
-                    g2.draw(tx2.createTransformedShape(circle));
-    
-                    Line2D.Double rect = new Line2D.Double(32, 0, 50, 0);
-                    
-                    g2.setStroke(new BasicStroke((int) Math.abs(13 * tx2.getScaleX())));
-
-                    for (int r = 0; r < 6; r ++)
-                    {
-                        try (ScopedAffineTransform sat2 = new ScopedAffineTransform(tx2))
-                        {
-                            tx2.rotate(2 * Math.PI * (1. * -rotation / 60 + 1. * r / 6));
-                            
-                            g2.setColor(Color.black);
-                            g2.draw(tx2.createTransformedShape(rect));
-                        }
-                    }
-                    
-                    g2.setStroke(new BasicStroke((int) Math.abs(10 * tx2.getScaleX())));
-
-                    for (int r = 0; r < 6; r ++)
-                    {
-                        try (ScopedAffineTransform sat2 = new ScopedAffineTransform(tx2))
-                        {
-                            tx2.rotate(2 * Math.PI * (1. * -rotation / 60 + 1. * r / 6));
-                            
-                            g2.setColor(cassettePainterDataModel.getSpoolColor());
-                            g2.draw(tx2.createTransformedShape(rect));
-                        }
-                    }
-                    
-                    g2.setColor(cassettePainterDataModel.getSpoolColor());
-                    g2.setStroke(new BasicStroke((int) Math.abs(11 * tx2.getScaleX())));
-                    g2.draw(tx2.createTransformedShape(circle));
-                }
-            }
-            
-            double progress = Math.abs(1. * currentFrame / frameCount);
-
-            double tapeSizes[] = new double[] { 
-                    TAPE_MIN_SIZE + (TAPE_MAX_SIZE - TAPE_MIN_SIZE) * progress, 
-                    TAPE_MAX_SIZE + (TAPE_MIN_SIZE - TAPE_MAX_SIZE) * progress, };
-            
-            g2.setClip(this.getClip(2, outerClip, tx2, AROUND_SPOOLS));
-
-            // Contributed by ro0tf1sh: light shell interior behind the window so dark tape remains visible
-            g2.setColor(WINDOW_BACK);
-            g2.fill(tx2.createTransformedShape(CENTER_RECT_CLIP));
-
-            for (int i = 0; i < 2; i ++)
-            {
-                AffineTransform sat = new AffineTransform();
-
-                sat.translate((i == 0 ? 1 : -1) * SPOOL_CENTER.getX(), SPOOL_CENTER.getY());
-                
-                g2.setStroke(new BasicStroke());
-                
-                g2.setColor(TAPE);
-                Ellipse2D.Double circle = new Ellipse2D.Double(- tapeSizes[i], - tapeSizes[i], 2 * tapeSizes[i], 2 * tapeSizes[i]);
-                g2.fill(tx2.createTransformedShape(sat.createTransformedShape(circle)));
-                g2.setColor(TAPE_EDGE);
-                g2.draw(tx2.createTransformedShape(sat.createTransformedShape(circle)));
-                
-                g2.setColor(cassettePainterDataModel.getSpoolColor());
-                Ellipse2D.Double baseCircle = new Ellipse2D.Double(- TAPE_MIN_SIZE, - TAPE_MIN_SIZE, 2 * TAPE_MIN_SIZE, 2 * TAPE_MIN_SIZE);
-                g2.fill(tx2.createTransformedShape(sat.createTransformedShape(baseCircle)));
-
-                g2.setColor(Color.BLACK);
-                g2.draw(tx2.createTransformedShape(sat.createTransformedShape(baseCircle)));
-
-                Line2D.Double microRect = new Line2D.Double(SPOOL_RADIUS, 0, TAPE_MIN_SIZE - 10, 0);
-                Line2D.Double longMicroRect = new Line2D.Double(SPOOL_RADIUS, 0, TAPE_MIN_SIZE - 5, 0);
-                
-                g2.setStroke(new BasicStroke((int) (11 * tx2.getScaleX())));
-                
-                double numMicroRects = 23;
-                
-                for (int r = 0; r < numMicroRects; r ++)
-                {
-                    AffineTransform satr = new AffineTransform(sat);
-        
-                    satr.rotate(2 * Math.PI * (1. * -rotation / 80 + 1. * r / numMicroRects));
-                    
-                    if (r == 0)
-                    {
-                        g2.setColor(Color.RED);
-                        g2.draw(tx2.createTransformedShape(satr.createTransformedShape(longMicroRect)));
-                    }
-                    else
-                    {
-                        g2.setColor(cassettePainterDataModel.getSpoolColor().darker().darker());
-                        g2.draw(tx2.createTransformedShape(satr.createTransformedShape(microRect)));
-                    }
-                }
-            }
-
-            BufferedImage bufferedImage = createCassette(screenSize, tx2, cassettePainterDataModel, cassetteSide, -rotation);
-            
-            g2.setClip(this.getClip(3, outerClip, tx2, SHELL));
-
-            g2.drawImage(bufferedImage, this.imageX, this.imageY, null);
-
-            g2.setClip(outerClip);
-
-            g2.setStroke(new BasicStroke());
-            
-            g2.setColor(Color.black);
-
-            for (int i = 0; i < 2; i ++)
-            {
-                try (ScopedAffineTransform sat = new ScopedAffineTransform(tx2))
-                {
-                    tx2.translate((i == 0 ? 1 : -1) * SPOOL_CENTER.getX(), SPOOL_CENTER.getY());
-                
-                    g2.draw(tx2.createTransformedShape(SPOOL_CIRCLE));
-                }
-            }
-
-            for (Shape trapozoidHole : TRAPEZOID_HOLES)
-                g2.draw(tx2.createTransformedShape(trapozoidHole));
-
-            g2.draw(tx2.createTransformedShape(CENTER_RECT_CLIP));
-            g2.draw(tx2.createTransformedShape(CASSETTE_OUTLINE));
-            
-            return tx2.createTransformedShape(CASSETTE_OUTLINE);
-        }
-    }
-    
-    private void createScrew(Graphics2D g2, AffineTransform tx2, double x, double y, double radius)
-    {
-        try (ScopedAffineTransform sat = new ScopedAffineTransform(tx2))
-        {
-            tx2.translate(x, y);
-            
-            tx2.rotate(Math.PI / 6);
-            
-            Shape outline = new Ellipse2D.Double(- radius, - radius, 2 * radius, 2 * radius);
-            
-            g2.setColor(Color.darkGray);
-            g2.fill(tx2.createTransformedShape(outline));
-    
-            
-            Shape screwLine = new Rectangle2D.Double(
-                    -1 * radius, -0.2 * radius, 2 * radius, 0.4 * radius);
-            
-            g2.setColor(Color.DARK_GRAY.darker());
-            g2.fill(tx2.createTransformedShape(screwLine));
-
-            g2.setColor(Color.BLACK);
-            g2.draw(tx2.createTransformedShape(outline));
-            g2.draw(tx2.createTransformedShape(screwLine));
-        }
-    }
-
-    static private Shape createAdvancedSymmetricalShape(double x, double y0, double yF, double r)
-    {
-        return new RoundRectangle2D.Double(-x, y0, 2 * x, yF - y0, r, r);
+        return this.movingBounds == null ? null : new Rectangle(this.movingBounds);
     }
 
     public void invalidateCache()
     {
-        this.image = null;
+        this.appearanceDirty = true;
+        this.staticBuf = null;
+        this.workBuf = null;
+        this.displayImage = null;
+        this.cachedSide = null;
+        this.lastRenderedRotation = Integer.MIN_VALUE;
     }
 
-	public void getShapeCycle(ObjFile objFile)
-	{
-		// Case
-		objFile.useMaterial("case");
-		{
-			AffineTransform at = new AffineTransform();
-			
-			ArrayList<ShapeCycle> outline = new ArrayList<>();
-			
-            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(CASSETTE_OUTLINE)));
-	        
-            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(LABEL_OUTLINE)));
+    private CassetteMesh3D ensureMesh(CassetteDesignDataModel design, CassetteSide sideA, CassetteSide sideB)
+    {
+        CassetteDesign d = design.getDesign();
+        if (this.mesh3D == null
+                || this.mesh3D.shellStyle != d.shellStyle
+                || this.mesh3D.labelShape != d.labelShape)
+        {
+            this.mesh3D = new CassetteMesh3D(design, sideA, sideB);
+            this.appearanceDirty = false;
+            this.staticBuf = null;
+        }
+        else if (this.appearanceDirty)
+        {
+            this.mesh3D.updateAppearance(design, sideA, sideB);
+            this.appearanceDirty = false;
+        }
+        return this.mesh3D;
+    }
 
-	        for (Shape shape : TRAPEZOID_HOLES)
-	            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(shape)));
+    /**
+     * Renders the cassette in pure 3D at its resting orientation (Side A at yaw=0, Side B at yaw=pi).
+     */
+    public Shape paintCassette(
+            Graphics2D g2, Dimension screenSize, AffineTransform tx2,
+            CassetteDesignDataModel design, CassetteSide sideA, CassetteSide sideB,
+            Cassette.Side currentSide, float progressSideA, int rotation)
+    {
+        final Shape outerClip = g2.getClip();
 
-	        Ellipse2D.Double screwEllipse = new Ellipse2D.Double(-SCREW_RADIUS, -SCREW_RADIUS, 2 * SCREW_RADIUS, 2 * SCREW_RADIUS);
-	        
-	        for (Point2D center : SCREW_CENTERS)
-	        {
-	        	try (ScopedAffineTransform sat = new ScopedAffineTransform(at))
-	        	{
-	        		at.translate(center.getX(), center.getY());
-	        		
-		            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(screwEllipse)));
-	        	}
-	        }
-	        
-	        ShapeToObj.sortCyclePaths(outline);
-			
-	        double thickness = 32;
-	        
-			ShapeToObj.writeOBJ(objFile, outline, thickness, -thickness);
-		}
-		
-		// Trapezoid
-		objFile.useMaterial("trapezoid");
-		{
-			AffineTransform at = new AffineTransform();
-			
-			ArrayList<ShapeCycle> outline = new ArrayList<>();
-			
-            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(CASSETTE_TRAPEZOID)));
-	        
-	        for (Shape shape : TRAPEZOID_HOLES)
-	            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(shape)));
+        try (ScopedAffineTransform sat = new ScopedAffineTransform(tx2))
+        {
+            tx2.translate(CASSETTE_IMAGE_SIZE.getWidth() / 2.0, 7.0);
 
-	        Ellipse2D.Double screwEllipse = new Ellipse2D.Double(-SCREW_RADIUS, -SCREW_RADIUS, 2 * SCREW_RADIUS, 2 * SCREW_RADIUS);
-	        
-	        Point2D center = SCREW_CENTERS[0]; 
-	        {
-	        	try (ScopedAffineTransform sat = new ScopedAffineTransform(at))
-	        	{
-	        		at.translate(center.getX(), center.getY());
-	        		
-		            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(screwEllipse)));
-	        	}
-	        }
-	        
-	        ShapeToObj.sortCyclePaths(outline);
-			
-	        double thickness = 42;
-	        
-			ShapeToObj.writeOBJ(objFile, outline, thickness, -thickness);
-		}
-				
-		// Label hole
-		objFile.useMaterial("label_hole");
-		{
-			AffineTransform at = new AffineTransform();
-			
-			ArrayList<ShapeCycle> outline = new ArrayList<>();
+            CassetteDesign.ShellStyle style = design.getDesign().shellStyle;
+            Shape movingArea = (style == CassetteDesign.ShellStyle.STANDARD)
+                    ? MOVING_PARTS
+                    : (style.isTranslucentShell()
+                            ? new Rectangle2D.Double(-360, 52, 720, 422)
+                            : new Rectangle2D.Double(-305, 85, 610, 275));
+            this.movingBounds = tx2.createTransformedShape(movingArea).getBounds();
+            this.movingBounds.grow(4, 4);
 
-            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(LABEL_HOLE)));
-	        
-            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(CENTER_RECT_CLIP)));
+            Shape outlineTx = tx2.createTransformedShape(CASSETTE_OUTLINE);
 
-	        for (int i = 0; i < 2; i ++)
-	        {
-	        	try (ScopedAffineTransform sat = new ScopedAffineTransform(at))
-	        	{
-		            at.translate((i == 0 ? 1 : -1) * SPOOL_CENTER.getX(), SPOOL_CENTER.getY());
-		            
-		            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(SPOOL_CIRCLE)));
-	        	}
-	        }
+            // Compute exact screen-space framing for the 3D camera
+            Rectangle imgBounds = tx2.createTransformedShape(
+                    new Rectangle2D.Double(-404, -10, 808, 504)).getBounds();
+            int imgW = Math.max(1, imgBounds.width);
+            int imgH = Math.max(1, imgBounds.height);
 
-	        ShapeToObj.sortCyclePaths(outline);
-			
-	        double thickness = 32;
-	        
-			ShapeToObj.writeOBJ(objFile, outline, thickness, -thickness);
-		}
+            Point2D centerScr = tx2.transform(new Point2D.Double(0, 241.5), null);
+            float localCx = (float) (centerScr.getX() - imgBounds.x);
+            float localCy = (float) (centerScr.getY() - imgBounds.y);
+            float scale = (float) Math.max(0.05, tx2.getScaleX());
+            float focal = scale * (SoftwareRenderer3D.CAMERA_Z - CassetteMesh3D.Z_SHELL);
 
-		// Label
-		objFile.useMaterial("label");
-		{
-			AffineTransform at = new AffineTransform();
-			
-			ArrayList<ShapeCycle> outline = new ArrayList<>();
+            CassetteMesh3D mesh = ensureMesh(design, sideA, sideB);
+            boolean tapeChanged = mesh.updateTapePacks(progressSideA);
 
-            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(LABEL_OUTLINE.getBounds2D())));
-	        
-            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(CENTER_RECT_CLIP)));
+            float yaw = (currentSide == Cassette.Side.A) ? 0f : (float) Math.PI;
+            float spoolAngle = (float) (2.0 * Math.PI * rotation / 60.0) * (currentSide == Cassette.Side.A ? 1f : -1f);
 
-	        for (int i = 0; i < 2; i ++)
-	        {
-	        	try (ScopedAffineTransform sat = new ScopedAffineTransform(at))
-	        	{
-		            at.translate((i == 0 ? 1 : -1) * SPOOL_CENTER.getX(), SPOOL_CENTER.getY());
-		            
-		            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(SPOOL_CIRCLE)));
-	        	}
-	        }
+            boolean needFullStatic = (this.staticBuf == null || this.displayImage == null
+                    || this.cachedW != imgW || this.cachedH != imgH
+                    || this.cachedSide != currentSide
+                    || Math.abs(this.cachedScale - scale) > 1e-6
+                    || Math.abs(this.cachedLocalCx - localCx) > 0.25
+                    || Math.abs(this.cachedLocalCy - localCy) > 0.25);
 
-	        ShapeToObj.sortCyclePaths(outline);
-			
-	        double thickness = 30;
-	        
-			ShapeToObj.writeOBJ(objFile, outline, thickness, -thickness);
-		}
+            if (needFullStatic)
+            {
+                this.cachedW = imgW;
+                this.cachedH = imgH;
+                this.cachedScale = scale;
+                this.cachedLocalCx = localCx;
+                this.cachedLocalCy = localCy;
+                this.cachedSide = currentSide;
 
-		// Spool internal part
-		objFile.useMaterial("spool_internal_part");
-		{
-			AffineTransform at = new AffineTransform();
-			
-			ArrayList<ShapeCycle> outline = new ArrayList<>();
+                int hiW = imgW * 2;
+                int hiH = imgH * 2;
+                this.staticBuf = new SoftwareRenderer3D.RenderBuffer(hiW, hiH);
+                this.workBuf = new SoftwareRenderer3D.RenderBuffer(hiW, hiH);
+                this.displayImage = new BufferedImage(imgW, imgH, BufferedImage.TYPE_INT_ARGB);
 
-			final double SPOOL_INNER_RADIUS = 40;
-			
-			Rectangle2D.Double hiddenSpoolRect = new Rectangle2D.Double(-1.2 * SPOOL_INNER_RADIUS, -1.2 * SPOOL_INNER_RADIUS, 2 * 1.2 * SPOOL_INNER_RADIUS, 2 * 1.2 * SPOOL_INNER_RADIUS);
-			
-        	Ellipse2D.Double tapeInnerEllipse = new Ellipse2D.Double(-SPOOL_INNER_RADIUS, -SPOOL_INNER_RADIUS, 2 * SPOOL_INNER_RADIUS, 2 * SPOOL_INNER_RADIUS);
-        	
-	        for (int i = 0; i < 2; i ++)
-	        {
-	        	try (ScopedAffineTransform sat = new ScopedAffineTransform(at))
-	        	{
-		            at.translate((i == 0 ? 1 : -1) * SPOOL_CENTER.getX(), SPOOL_CENTER.getY());
-		            
-		            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(hiddenSpoolRect)));
-		            
-		            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(tapeInnerEllipse)));
-	        	}
-	        }
-	        
-	        ShapeToObj.sortCyclePaths(outline);
-			
-	        double thickness = 10;
-	        
-			ShapeToObj.writeOBJ(objFile, outline, thickness, -thickness);
-		}
+                // Render static 3D shell + labels + trapezoid + screws once into staticBuf
+                SoftwareRenderer3D.renderStaticOpaque(mesh.mesh, this.staticBuf,
+                        localCx * 2f, localCy * 2f, focal * 2f, yaw, 0f);
 
-		// Spool medium part
-		objFile.useMaterial("spool_medium_part");
-		{
-			AffineTransform at = new AffineTransform();
-			
-			ArrayList<ShapeCycle> outline = new ArrayList<>();
+                // Composite dynamic spools + tape packs + translucent acrylic window glass
+                this.workBuf.copyRegionFrom(this.staticBuf, 0, 0, hiW, hiH);
+                SoftwareRenderer3D.renderDynamicAndGlass(mesh.mesh, this.workBuf,
+                        localCx * 2f, localCy * 2f, focal * 2f, yaw, 0f, spoolAngle,
+                        0, 0, hiW, hiH);
 
-			final double SPOOL_INNER_RADIUS = 40;
-			
-			Rectangle2D.Double hiddenSpoolRect = new Rectangle2D.Double(-1.2 * SPOOL_INNER_RADIUS, -1.2 * SPOOL_INNER_RADIUS, 2 * 1.2 * SPOOL_INNER_RADIUS, 2 * 1.2 * SPOOL_INNER_RADIUS);
-			
-        	Ellipse2D.Double tapeInnerEllipse = new Ellipse2D.Double(-TAPE_MIN_SIZE, -TAPE_MIN_SIZE, 2 * TAPE_MIN_SIZE, 2 * TAPE_MIN_SIZE);
-        	
-	        for (int i = 0; i < 2; i ++)
-	        {
-	        	try (ScopedAffineTransform sat = new ScopedAffineTransform(at))
-	        	{
-		            at.translate((i == 0 ? 1 : -1) * SPOOL_CENTER.getX(), SPOOL_CENTER.getY());
-		            
-		            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(hiddenSpoolRect)));
-		            
-		            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(tapeInnerEllipse)));
-	        	}
-	        }
+                int[] dstPx = ((DataBufferInt) this.displayImage.getRaster().getDataBuffer()).getData();
+                SoftwareRenderer3D.downsample2xRegion(this.workBuf, dstPx, imgW, 0, 0, imgW, imgH);
+                this.lastRenderedRotation = rotation;
+            }
+            else if (tapeChanged || rotation != this.lastRenderedRotation)
+            {
+                // Fast partial 3D update: re-rasterize ONLY the moving spool & tape window rectangle!
+                int mx0 = Math.max(0, this.movingBounds.x - imgBounds.x - 4);
+                int my0 = Math.max(0, this.movingBounds.y - imgBounds.y - 4);
+                int mx1 = Math.min(imgW, this.movingBounds.x + this.movingBounds.width - imgBounds.x + 4);
+                int my1 = Math.min(imgH, this.movingBounds.y + this.movingBounds.height - imgBounds.y + 4);
 
-	        ShapeToObj.sortCyclePaths(outline);
-			
-	        double thickness = 20;
-	        
-			ShapeToObj.writeOBJ(objFile, outline, thickness, -thickness);
-		}
+                this.workBuf.copyRegionFrom(this.staticBuf, mx0 * 2, my0 * 2, mx1 * 2, my1 * 2);
+                SoftwareRenderer3D.renderDynamicAndGlass(mesh.mesh, this.workBuf,
+                        localCx * 2f, localCy * 2f, focal * 2f, yaw, 0f, spoolAngle,
+                        mx0 * 2, my0 * 2, mx1 * 2, my1 * 2);
 
-		// Spool outer part
-		objFile.useMaterial("spool_outer_part");
-		{
-			AffineTransform at = new AffineTransform();
-			
-			for (int i = 0; i < 2; i ++)
-	        {
-				ArrayList<ShapeCycle> outline = new ArrayList<>();
+                int[] dstPx = ((DataBufferInt) this.displayImage.getRaster().getDataBuffer()).getData();
+                SoftwareRenderer3D.downsample2xRegion(this.workBuf, dstPx, imgW, mx0, my0, mx1, my1);
+                this.lastRenderedRotation = rotation;
+            }
 
-	        	Ellipse2D.Double tapeInnerEllipse = new Ellipse2D.Double(-TAPE_MIN_SIZE, -TAPE_MIN_SIZE, 2 * TAPE_MIN_SIZE, 2 * TAPE_MIN_SIZE);
-	        	
-		        try (ScopedAffineTransform sat = new ScopedAffineTransform(at))
-	        	{
-		            at.translate((i == 0 ? 1 : -1) * SPOOL_CENTER.getX(), SPOOL_CENTER.getY());
-		            
-		            double tapeMaxSize = i == 0 ? TAPE_MAX_SIZE : 1.01 * TAPE_MIN_SIZE;
-		            
-		            Ellipse2D.Double tapeOuterEllipse = new Ellipse2D.Double(-tapeMaxSize, -tapeMaxSize, 2 * tapeMaxSize, 2 * tapeMaxSize);
-					
-		            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(tapeOuterEllipse)));
-		            
-		            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(tapeInnerEllipse)));
-	        	}
+            // Always draw the contact shadow consistently so partial & full repaints are bit-identical
+            Paint prevPaint = g2.getPaint();
+            g2.setColor(new Color(0, 0, 0, 34));
+            g2.fill(AffineTransform.getTranslateInstance(7 * scale, 10 * scale).createTransformedShape(outlineTx));
+            g2.setColor(new Color(0, 0, 0, 48));
+            g2.fill(AffineTransform.getTranslateInstance(3.5 * scale, 5 * scale).createTransformedShape(outlineTx));
+            g2.setPaint(prevPaint);
 
-		        ShapeToObj.sortCyclePaths(outline);
-				
-		        double thickness = 20;
-		        
-				ShapeToObj.writeOBJ(objFile, outline, thickness, -thickness);
-	        }
-		}
+            g2.drawImage(this.displayImage, imgBounds.x, imgBounds.y, null);
 
-		// Screw holes
-        objFile.useMaterial("screw_holes");
-		{
-			AffineTransform at = new AffineTransform();
-			
-			ArrayList<ShapeCycle> outline = new ArrayList<>();
-			
-			Rectangle2D.Double screwEllipse = new Rectangle2D.Double(-SCREW_RADIUS, -SCREW_RADIUS, 2 * SCREW_RADIUS, 2 * SCREW_RADIUS);
-	        
-			boolean first = true;
-	        
-	        for (Point2D center : SCREW_CENTERS)
-	        {
-	        	if (first)
-	        	{
-	        		first = false;
-	        		continue;
-	        	}
-	        	
-	        	try (ScopedAffineTransform sat = new ScopedAffineTransform(at))
-	        	{
-	        		at.translate(center.getX(), center.getY());
-	        		
-		            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(screwEllipse)));
-	        	}
-	        }
-	        
-	        ShapeToObj.sortCyclePaths(outline);
-			
-	        double thickness = 24;
-	        
-			ShapeToObj.writeOBJ(objFile, outline, thickness, -thickness);
-		}
-		
-		// Screws
-        objFile.useMaterial("screws");
-		{
-			AffineTransform at = new AffineTransform();
-			
-			ArrayList<ShapeCycle> outline = new ArrayList<>();
-			
-			Rectangle2D.Double screwEllipse1 = new Rectangle2D.Double(-SCREW_RADIUS, -SCREW_RADIUS, 2 * SCREW_RADIUS, 2 * SCREW_RADIUS);
+            return outlineTx;
+        }
+    }
 
-			Rectangle2D.Double screwEllipse2 = new Rectangle2D.Double(-0.9 * SCREW_RADIUS, -0.2 * SCREW_RADIUS, 2 * 0.9 * SCREW_RADIUS, 2 * 0.2 * SCREW_RADIUS);
-			
-			boolean first = true;
-	        
-	        for (Point2D center : SCREW_CENTERS)
-	        {
-	        	if (first)
-	        	{
-	        		first = false;
-	        		continue;
-	        	}
-	        	
-	        	try (ScopedAffineTransform sat = new ScopedAffineTransform(at))
-	        	{
-	        		at.translate(center.getX(), center.getY());
-	        		
-		            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(screwEllipse1)));
-		        	
-		        	try (ScopedAffineTransform sat1 = new ScopedAffineTransform(at))
-		        	{
-		        		at.rotate(Math.PI / 4);
-		        		
-			            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(screwEllipse2)));
-		        	}
-	        	}
-	        }
-	        
-	        ShapeToObj.sortCyclePaths(outline);
-			
-	        double thickness = 28;
-	        
-			ShapeToObj.writeOBJ(objFile, outline, thickness, -thickness);
-		}
+    /**
+     * Renders the true 3D 180-degree left-to-right flip animation directly from the live {@link CassetteMesh3D}.
+     */
+    public void paintFlip3D(
+            Graphics2D g2, AffineTransform tx2, Dimension panelSize,
+            CassetteDesignDataModel design, CassetteSide sideA, CassetteSide sideB,
+            float progressSideA, Cassette.Side outgoingSide, double flipProgress, int rotation)
+    {
+        double t = Math.max(0.0, Math.min(1.0, flipProgress));
+        // Smooth cubic ease-in-out
+        double ease = t < 0.5 ? 4.0 * t * t * t : 1.0 - Math.pow(-2.0 * t + 2.0, 3.0) / 2.0;
 
-		// Central screw hole
-		{
-			AffineTransform at = new AffineTransform();
-			
-			ArrayList<ShapeCycle> outline = new ArrayList<>();
-			
-			Rectangle2D.Double screwEllipse = new Rectangle2D.Double(-SCREW_RADIUS, -SCREW_RADIUS, 2 * SCREW_RADIUS, 2 * SCREW_RADIUS);
-	        
-			Point2D center = SCREW_CENTERS[0];
-	        {
-	        	try (ScopedAffineTransform sat = new ScopedAffineTransform(at))
-	        	{
-	        		at.translate(center.getX(), center.getY());
-	        		
-		            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(screwEllipse)));
-	        	}
-	        }
-	        
-	        ShapeToObj.sortCyclePaths(outline);
-			
-	        double thickness = 34;
-	        
-			ShapeToObj.writeOBJ(objFile, outline, thickness, -thickness);
-		}
-		
-		// Central screw
-		{
-			AffineTransform at = new AffineTransform();
-			
-			ArrayList<ShapeCycle> outline = new ArrayList<>();
-			
-			Rectangle2D.Double screwEllipse1 = new Rectangle2D.Double(-SCREW_RADIUS, -SCREW_RADIUS, 2 * SCREW_RADIUS, 2 * SCREW_RADIUS);
+        float startYaw = (outgoingSide == Cassette.Side.A) ? 0f : (float) Math.PI;
+        // Positive yaw rotates left-to-right smoothly through 180 degrees
+        float yaw = startYaw + (float) (ease * Math.PI);
+        // Subtle 3-degree pitch lift at mid-flip so the top bevels catch natural overhead studio light
+        float pitch = (float) (Math.sin(ease * Math.PI) * 0.055);
+        float spoolAngle = (float) (2.0 * Math.PI * rotation / 60.0) * (outgoingSide == Cassette.Side.A ? 1f : -1f);
 
-			Rectangle2D.Double screwEllipse2 = new Rectangle2D.Double(-0.9 * SCREW_RADIUS, -0.2 * SCREW_RADIUS, 2 * 0.9 * SCREW_RADIUS, 2 * 0.2 * SCREW_RADIUS);
-	        
-	        Point2D center = SCREW_CENTERS[0];
-	        {
-	        	try (ScopedAffineTransform sat = new ScopedAffineTransform(at))
-	        	{
-	        		at.translate(center.getX(), center.getY());
-	        		
-		            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(screwEllipse1)));
-		        	
-		        	try (ScopedAffineTransform sat1 = new ScopedAffineTransform(at))
-		        	{
-		        		at.rotate(Math.PI / 4);
-		        		
-			            outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(screwEllipse2)));
-		        	}
-	        	}
-	        }
-	        
-	        ShapeToObj.sortCyclePaths(outline);
-			
-	        double thickness = 38;
-	        
-			ShapeToObj.writeOBJ(objFile, outline, thickness, -thickness);
-		}
-		
-		objFile.useMaterial("spool_sticks");
-		
-		for (int r = 0; r < 6; r ++)
-		{
-	        for (int i = 0; i < 2; i ++)
-	        {
-	        	Matrix4x4 m = new Matrix4x4();
-			        
-				AffineTransform at = new AffineTransform();
-	
-				ArrayList<ShapeCycle> outline = new ArrayList<>();
-				
-				double radius = 5;
-				
-				Ellipse2D.Double spoolStick = new Ellipse2D.Double(-radius, -radius, 2 * radius, 2 * radius);
-				
-		        outline.addAll(ShapeToObj.createShapeCycle(at.createTransformedShape(spoolStick)));
-				
-		        ShapeToObj.sortCyclePaths(outline);
-		        
-		        m.rotateX(Math.PI / 2);
-		        
-		        m.rotateZ(r * Math.PI / 3);
+        int pw = Math.max(1, panelSize.width);
+        int ph = Math.max(1, panelSize.height);
 
-	            m.translate((i == 0 ? 1 : -1) * SPOOL_CENTER.getX(), SPOOL_CENTER.getY());
-	            
-				ShapeToObj.writeOBJ(objFile, outline, 42, 30, m);
-	        }
-		}
-	}
+        Point2D centerScr;
+        float scale;
+        try (ScopedAffineTransform sat = new ScopedAffineTransform(tx2))
+        {
+            tx2.translate(CASSETTE_IMAGE_SIZE.getWidth() / 2.0, 7.0);
+            centerScr = tx2.transform(new Point2D.Double(0, 241.5), null);
+            scale = (float) Math.max(0.05, tx2.getScaleX());
+        }
+
+        float focal = scale * (SoftwareRenderer3D.CAMERA_Z - CassetteMesh3D.Z_SHELL);
+
+        CassetteMesh3D mesh = ensureMesh(design, sideA, sideB);
+        mesh.updateTapePacks(progressSideA);
+
+        if (this.flipBuf == null || this.flipBuf.width != pw || this.flipBuf.height != ph)
+        {
+            this.flipBuf = new SoftwareRenderer3D.RenderBuffer(pw, ph);
+            this.flipImage = new BufferedImage(pw, ph, BufferedImage.TYPE_INT_ARGB);
+        }
+
+        this.flipBuf.clear();
+        // Full 3D render of the rotating cassette (all parts + spools + tape + Side A/B + acrylic glass)
+        SoftwareRenderer3D.renderStaticOpaque(mesh.mesh, this.flipBuf,
+                (float) centerScr.getX(), (float) centerScr.getY(), focal, yaw, pitch);
+        SoftwareRenderer3D.renderDynamicAndGlass(mesh.mesh, this.flipBuf,
+                (float) centerScr.getX(), (float) centerScr.getY(), focal, yaw, pitch, spoolAngle,
+                0, 0, pw, ph);
+
+        int[] dstPx = ((DataBufferInt) this.flipImage.getRaster().getDataBuffer()).getData();
+        System.arraycopy(this.flipBuf.pixels, 0, dstPx, 0, dstPx.length);
+
+        // Dynamic soft ground shadow that narrows as the cassette turns edge-on
+        double cosY = Math.abs(Math.cos(yaw));
+        double shadowW = (770.0 * Math.max(0.14, cosY)) * scale;
+        double shadowH = 483.0 * scale;
+        g2.setColor(new Color(0, 0, 0, (int) (36 + 24 * (1.0 - cosY))));
+        g2.fill(new RoundRectangle2D.Double(
+                centerScr.getX() - shadowW / 2.0 + 7 * scale,
+                centerScr.getY() - shadowH / 2.0 + (10 + 8 * Math.sin(ease * Math.PI)) * scale,
+                shadowW, shadowH, 42 * scale, 42 * scale));
+
+        g2.drawImage(this.flipImage, 0, 0, null);
+    }
+
+    /**
+     * Exports the exact 3D mesh rendered on screen to Wavefront OBJ + MTL + PNG label textures.
+     */
+    public void exportObj(
+            File objFile, CassetteDesignDataModel design,
+            CassetteSide sideA, CassetteSide sideB,
+            float progressSideA, Cassette.Side currentSide, int rotation) throws IOException
+    {
+        CassetteMesh3D mesh = ensureMesh(design, sideA, sideB);
+        mesh.updateTapePacks(progressSideA);
+        float spoolAngle = (float) (2.0 * Math.PI * rotation / 60.0) * (currentSide == Cassette.Side.A ? 1f : -1f);
+        ObjExporter3D.export(mesh.mesh, objFile, spoolAngle);
+    }
 }

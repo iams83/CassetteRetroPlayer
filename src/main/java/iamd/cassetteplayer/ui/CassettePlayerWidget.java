@@ -47,6 +47,14 @@ public class CassettePlayerWidget extends GraphicsPanel
     private int rotation;
     private java.util.function.BooleanSupplier recording = null;
 
+    // True 3D 180-degree left-to-right flip animation state
+    private static final long FLIP_DURATION_NS = 620_000_000L;
+    private Cassette.Side flipOutgoingSide = null;
+    private long flipStartNs = 0;
+    private double flipProgress = -1;
+    private Runnable flipOnComplete = null;
+    private final Timer flipTimer;
+
     /** Contributed by ro0tf1sh: tells whether a take is being recorded, the reels turn then. */
     public void setRecording(java.util.function.BooleanSupplier recording) { this.recording = recording; }
 
@@ -183,10 +191,79 @@ public class CassettePlayerWidget extends GraphicsPanel
         
         timer.setRepeats(true);
         timer.start();
+
+        this.flipTimer = new Timer(16, new ActionListener()
+        {
+            @Override
+            public void actionPerformed(ActionEvent e)
+            {
+                if (flipProgress < 0)
+                {
+                    flipTimer.stop();
+                    return;
+                }
+
+                double t = (System.nanoTime() - flipStartNs) / (double) FLIP_DURATION_NS;
+
+                if (t >= 1.0)
+                {
+                    Runnable done = flipOnComplete;
+                    cancelFlip();
+                    repaint();
+                    if (done != null)
+                        done.run();
+                }
+                else
+                {
+                    flipProgress = t;
+                    repaint();
+                }
+            }
+        });
+        this.flipTimer.setRepeats(true);
+    }
+
+    public boolean isFlipping()
+    {
+        return this.flipProgress >= 0;
+    }
+
+    public void cancelFlip()
+    {
+        this.flipTimer.stop();
+        this.flipProgress = -1;
+        this.flipOutgoingSide = null;
+        this.flipOnComplete = null;
+    }
+
+    /**
+     * Starts a true 3D 180-degree left-to-right flip animation from {@code outgoingSide}
+     * to the cassette's new current side.
+     */
+    public void startFlip(Cassette cassette, Cassette.Side outgoingSide, Runnable onComplete)
+    {
+        cancelFlip();
+
+        if (cassette == null || outgoingSide == null || getWidth() <= 0 || getHeight() <= 0)
+        {
+            if (onComplete != null)
+                onComplete.run();
+            return;
+        }
+
+        this.flipOutgoingSide = outgoingSide;
+        this.flipStartNs = System.nanoTime();
+        this.flipProgress = 0.0;
+        this.flipOnComplete = onComplete;
+        this.flipTimer.start();
+        repaint();
     }
     
     public void setCassete(Cassette cassette)
     {
+        if (cassette == null)
+            cancelFlip();
+
         if (this.libraryDataModel.getCurrentCassette() != null)
             this.libraryDataModel.getCurrentCassette().invalidateCache();
     }
@@ -195,6 +272,9 @@ public class CassettePlayerWidget extends GraphicsPanel
 
     protected void tick()
     {
+        if (isFlipping())
+            return;
+
         Cassette currentCassette = this.libraryDataModel.getCurrentCassette();
         
         if (currentCassette != null)
@@ -238,7 +318,7 @@ public class CassettePlayerWidget extends GraphicsPanel
 
             this.rotation += factor;
 
-            // Contributed by ro0tf1sh: full repaint ~2x/s; in between only repaint moving reels & tape window
+            // Repaint smoothly while moving (CassettePainter already restricts 3D rasterization to movingBounds)
             if (++ this.idleTicks >= 14)
             {
                 this.idleTicks = 0;
@@ -246,12 +326,7 @@ public class CassettePlayerWidget extends GraphicsPanel
             }
             else if (factor != 0 && !this.caseShown && (Math.abs(factor) > 1 || this.idleTicks % 2 == 0))
             {
-                java.awt.Rectangle moving = currentCassette.getMovingBounds();
-
-                if (moving == null)
-                    repaint();
-                else
-                    repaint(moving);
+                repaint();
             }
         }
     }
@@ -259,7 +334,8 @@ public class CassettePlayerWidget extends GraphicsPanel
     private java.awt.image.BufferedImage frame = null;
 
     /**
-     * Contributed by ro0tf1sh: render into off-screen buffer clipped to the requested dirty region.
+     * Renders a complete atomic off-screen frame before blitting to screen, preventing any
+     * partial-clip or double-buffering flicker when DeckPanel repaints concurrently.
      */
     @Override
     public void paint(java.awt.Graphics g)
@@ -269,19 +345,14 @@ public class CassettePlayerWidget extends GraphicsPanel
         if (width <= 0 || height <= 0)
             return;
 
-        java.awt.Rectangle part = g.getClipBounds();
-
         if (this.frame == null || this.frame.getWidth() != width || this.frame.getHeight() != height)
-        {
             this.frame = new java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_RGB);
-            part = null;
-        }
 
         Graphics2D g2 = this.frame.createGraphics();
 
         try
         {
-            g2.setClip(part != null ? part : new java.awt.Rectangle(0, 0, width, height));
+            g2.setClip(0, 0, width, height);
 
             g2.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
             g2.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
@@ -291,15 +362,6 @@ public class CassettePlayerWidget extends GraphicsPanel
             g2.setRenderingHint(java.awt.RenderingHints.KEY_RENDERING, java.awt.RenderingHints.VALUE_RENDER_QUALITY);
 
             this.paint(g2, this.getTransform(), this.getSize());
-
-            Cassette cassette = this.libraryDataModel.getCurrentCassette();
-            java.awt.Rectangle moving = part == null && cassette != null && !this.caseShown ? cassette.getMovingBounds() : null;
-
-            if (moving != null)
-            {
-                g2.setClip(moving);
-                this.paint(g2, this.getTransform(), this.getSize());
-            }
         }
         finally
         {
@@ -320,7 +382,14 @@ public class CassettePlayerWidget extends GraphicsPanel
         if (currentCassette == null)
             return;
 
-        currentCassette.paint(g2, getSize(), tx2, currentCassette.getCurrentSide(), this.rotation);
+        if (isFlipping() && this.flipOutgoingSide != null)
+        {
+            currentCassette.paintFlip3D(g2, tx2, getSize(), this.flipOutgoingSide, this.flipProgress, this.rotation);
+        }
+        else
+        {
+            currentCassette.paint(g2, getSize(), tx2, currentCassette.getCurrentSide(), this.rotation);
+        }
 
         if (this.caseShown)
             CassetteCasePainter.paint(g2, size, currentCassette);

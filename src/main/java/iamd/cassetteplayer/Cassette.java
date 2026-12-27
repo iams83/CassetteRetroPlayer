@@ -247,11 +247,36 @@ public class Cassette
         return this.cassettePainter.getMovingBounds();
     }
 
+    /** Physical Side-A normalized tape progress (0 = full on left, 1 = full on right), continuous across flips. */
+    public float getPhysicalProgressSideA()
+    {
+        CassetteSide active = this.getCurrentCassetteSide();
+        double p = active.getPositionSeconds() / Math.max(0.01, active.getDurationSeconds());
+        p = Math.max(0.0, Math.min(1.0, p));
+        return (float) (this.currentSide == Side.A ? p : (1.0 - p));
+    }
+
     public Shape paint(Graphics2D g2, Dimension size, AffineTransform tx2, Side side, int rotation)
     {
-        return this.cassettePainter.paintCassette(g2, size, tx2, this.designDataModel, 
-                this.getCassetteSide(side), (int) Math.round(this.getCurrentCassetteSide().getPositionSeconds() * 100),
-                Math.max(1, (int) Math.round(this.getCurrentCassetteSide().getDurationSeconds() * 100)), rotation);
+        return this.cassettePainter.paintCassette(g2, size, tx2, this.designDataModel,
+                this.getCassetteSide(Side.A), this.getCassetteSide(Side.B),
+                side, this.getPhysicalProgressSideA(), rotation);
+    }
+
+    /** Renders the true 3D 180-degree left-to-right flip directly from the live 3D cassette mesh. */
+    public void paintFlip3D(Graphics2D g2, AffineTransform tx2, Dimension panelSize, Side outgoingSide, double flipProgress, int rotation)
+    {
+        this.cassettePainter.paintFlip3D(g2, tx2, panelSize, this.designDataModel,
+                this.getCassetteSide(Side.A), this.getCassetteSide(Side.B),
+                this.getPhysicalProgressSideA(), outgoingSide, flipProgress, rotation);
+    }
+
+    /** Exports the exact 3D mesh rendered on screen to Wavefront OBJ + MTL + PNG label textures. */
+    public void exportObj(File objFile, int rotation) throws IOException
+    {
+        this.cassettePainter.exportObj(objFile, this.designDataModel,
+                this.getCassetteSide(Side.A), this.getCassetteSide(Side.B),
+                this.getPhysicalProgressSideA(), this.currentSide, rotation);
     }
 
     public void invalidateCache()

@@ -14,17 +14,26 @@ import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Rectangle2D;
+import java.io.File;
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JFileChooser;
 import javax.swing.JLabel;
+import javax.swing.JMenuItem;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
 import javax.swing.border.Border;
 import javax.swing.border.EmptyBorder;
 import javax.swing.border.TitledBorder;
+import javax.swing.filechooser.FileNameExtensionFilter;
 import iamd.cassetteplayer.Cassette;
 import iamd.cassetteplayer.CassetteDesign;
 import iamd.cassetteplayer.model.CassetteLibraryDataModel;
@@ -34,6 +43,7 @@ import iamd.ui.AttributeEditorListener;
 import iamd.ui.BorderListPanelGenerator;
 import iamd.ui.ColorEditor;
 import iamd.ui.ComboBoxEditor;
+import iamd.ui.ErrorMessage;
 import iamd.ui.GraphicsPanel;
 import iamd.ui.GraphicsPanel.PanelMovement;
 import iamd.ui.GraphicsPanel.Reverse;
@@ -100,6 +110,34 @@ public class CassetteDesignEditorWidget extends JPanel
                         currentCassette.invalidateCache();
                 }
             });
+
+            MouseAdapter popupTrigger = new MouseAdapter()
+            {
+                private void maybeShowPopup(MouseEvent e)
+                {
+                    if (e.isPopupTrigger() && currentCassette != null)
+                    {
+                        JPopupMenu menu = new JPopupMenu();
+                        JMenuItem exportObjItem = new JMenuItem(Texts.t("Export 3D OBJ..."));
+                        exportObjItem.addActionListener(ev -> exportCurrentCassetteObj());
+                        menu.add(exportObjItem);
+                        menu.show(e.getComponent(), e.getX(), e.getY());
+                    }
+                }
+
+                @Override
+                public void mousePressed(MouseEvent e)
+                {
+                    maybeShowPopup(e);
+                }
+
+                @Override
+                public void mouseReleased(MouseEvent e)
+                {
+                    maybeShowPopup(e);
+                }
+            };
+            this.addMouseListener(popupTrigger);
         }
 
         @Override
@@ -281,5 +319,48 @@ public class CassetteDesignEditorWidget extends JPanel
         this.spoolColorEditor.initializeValue(this.spoolColor);
         
         this.currentCassette.invalidateCache();
+    }
+
+    private void exportCurrentCassetteObj()
+    {
+        if (this.currentCassette == null)
+            return;
+
+        updateCassette();
+
+        String header = this.currentCassette.getCassetteSide(Cassette.Side.A).getHeaderLine();
+        String safeName = (header == null || header.isBlank() ? "cassette" : header.trim())
+                .replaceAll("[^a-zA-Z0-9._-]+", "_");
+        if (safeName.isEmpty() || safeName.equals("_"))
+            safeName = "cassette";
+
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle(Texts.t("Export 3D OBJ..."));
+        chooser.setSelectedFile(new File(safeName + ".obj"));
+        chooser.setFileFilter(new FileNameExtensionFilter("Wavefront OBJ (*.obj)", "obj"));
+
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION)
+            return;
+
+        File file = chooser.getSelectedFile();
+        if (!file.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".obj"))
+            file = new File(file.getParentFile(), file.getName() + ".obj");
+
+        try
+        {
+            this.currentCassette.exportObj(file, 0);
+            int choice = JOptionPane.showConfirmDialog(
+                    this,
+                    Texts.t("Exported 3D OBJ (with MTL & textures) to:\n%s\n\nOpen it now?", file.getAbsolutePath()),
+                    "Cassette Retro Player",
+                    JOptionPane.YES_NO_OPTION,
+                    JOptionPane.INFORMATION_MESSAGE);
+            if (choice == JOptionPane.YES_OPTION && java.awt.Desktop.isDesktopSupported())
+                java.awt.Desktop.getDesktop().open(file);
+        }
+        catch (IOException ex)
+        {
+            ErrorMessage.showErrorMessage(ex);
+        }
     }
 }

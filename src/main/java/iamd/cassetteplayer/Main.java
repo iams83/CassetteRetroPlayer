@@ -443,18 +443,34 @@ public class Main
 
                     try
                     {
+                        Cassette.Side outgoingSide = cassette.getCurrentSide();
+
                         cassette.stop();
                         cassette.reverse();
 
-                        main.playerWidget.setCassete(cassette);
-
                         sounds.play(MechanicSounds.Sound.REVERSE);
 
-                        // A side with nothing playable on it: stop instead of turning forever
-                        if (cassette.play())
-                            return;
+                        // Flip in true 3D, then start playing the other side (stopping if nothing playable)
+                        main.playerWidget.startFlip(cassette, outgoingSide, () ->
+                        {
+                            try
+                            {
+                                if (playerDataModel.getStatus() == Status.PLAY && !cassette.play())
+                                {
+                                    sounds.play(MechanicSounds.Sound.AUTO_STOP);
+                                    main.playerButtonWidget.playClick();
+                                    playerDataModel.setStatus(Status.STOP);
+                                    main.playerButtonWidget.popAllButtons();
+                                }
+                            }
+                            catch (IOException | JavaLayerException e1)
+                            {
+                                ErrorMessage.showErrorMessage(e1);
+                            }
+                        });
+                        return;
                     }
-                    catch (IOException | InterruptedException | JavaLayerException e1)
+                    catch (IOException | InterruptedException e1)
                     {
                         ErrorMessage.showErrorMessage(e1);
                     }
@@ -673,12 +689,14 @@ public class Main
                         }
                     });
 
+                    Cassette.Side outgoingSide = currentCassette.getCurrentSide();
+
                     currentCassette.reverse();
 
                     searchTarget[0] = -1;
                     sounds.play(MechanicSounds.Sound.REVERSE);
 
-                    main.playerWidget.setCassete(currentCassette);
+                    main.playerWidget.startFlip(currentCassette, outgoingSide, null);
                 }
                 catch (IOException | InterruptedException e1)
                 {
