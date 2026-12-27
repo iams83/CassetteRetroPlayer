@@ -485,29 +485,24 @@ pub fn show_deck_panel(
 }
 
 fn paint_vu_meter(p: &egui::Painter, rect: Rect, ch: usize, needle_val: f32, peak: bool, scale: f32) {
-    // Bezel
-    p.rect_filled(rect, CornerRadius::same(4), Color32::from_rgb(14, 15, 18));
+    // Single clean dark recessed meter housing (no double inner rectangle or stray bands)
+    p.rect_filled(rect, CornerRadius::same(4), Color32::from_rgb(17, 19, 24));
     p.rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.2_f32, Color32::from_rgb(76, 80, 88)), StrokeKind::Inside);
 
-    // Sleek dark meter face with high-contrast light markings
-    let face = rect.shrink(6.0 * scale);
-    p.rect_filled(face, CornerRadius::same(3), Color32::from_rgb(18, 20, 25));
-    p.rect_stroke(face, CornerRadius::same(3), Stroke::new(0.8_f32, Color32::from_rgb(42, 46, 54)), StrokeKind::Inside);
+    let inner = rect.shrink(3.0 * scale);
+    let clipped = p.with_clip_rect(inner);
 
-    // Clip all interior graphics strictly within the meter face
-    let clipped = p.with_clip_rect(face.shrink(1.5 * scale));
-
-    // Geometry tuned so arc, ticks, and "-20" .. "+3" labels sit cleanly inside face with >= 9px side margin
-    let pivot = Pos2::new(face.center().x, face.bottom() + 20.0 * scale);
-    let radius = face.height() * 0.78;
-    let a_min = -35.0f32.to_radians();
-    let a_max = 35.0f32.to_radians();
+    // High-positioned arc filling the full meter height cleanly with >= 8px left/right margins
+    let pivot = Pos2::new(inner.center().x, inner.bottom() + 14.0 * scale);
+    let radius = inner.height() * 0.86;
+    let a_min = -34.0f32.to_radians();
+    let a_max = 34.0f32.to_radians();
     let zero_vu_t = 0.76f32;
 
-    let light_scale = Color32::from_rgb(222, 228, 238);
+    let light_scale = Color32::from_rgb(224, 230, 240);
     let red_scale = Color32::from_rgb(245, 76, 76);
 
-    // Draw scale arc segments (light silver-white below 0 VU, vivid red above 0 VU)
+    // Scale arc (light silver-white below 0 VU, vivid red above 0 VU)
     let steps = 28;
     for i in 0..steps {
         let t0 = i as f32 / steps as f32;
@@ -517,11 +512,11 @@ fn paint_vu_meter(p: &egui::Painter, rect: Rect, ch: usize, needle_val: f32, pea
         let pt0 = Pos2::new(pivot.x + radius * a0.sin(), pivot.y - radius * a0.cos());
         let pt1 = Pos2::new(pivot.x + radius * a1.sin(), pivot.y - radius * a1.cos());
         let col = if t0 >= zero_vu_t { red_scale } else { light_scale };
-        let w = if t0 >= zero_vu_t { 2.3 * scale } else { 1.35 * scale };
+        let w = if t0 >= zero_vu_t { 2.4 * scale } else { 1.4 * scale };
         clipped.line_segment([pt0, pt1], Stroke::new(w, col));
     }
 
-    // Major ticks & light labels well inside left/right bounds
+    // Major ticks & bright scale labels
     let ticks: &[(f32, &str, bool)] = &[
         (0.0, "-20", false),
         (0.26, "-10", false),
@@ -532,25 +527,25 @@ fn paint_vu_meter(p: &egui::Painter, rect: Rect, ch: usize, needle_val: f32, pea
     ];
     for &(t, lbl, red) in ticks {
         let a = a_min + (a_max - a_min) * t;
-        let p_in = Pos2::new(pivot.x + (radius - 5.0 * scale) * a.sin(), pivot.y - (radius - 5.0 * scale) * a.cos());
+        let p_in = Pos2::new(pivot.x + (radius - 5.5 * scale) * a.sin(), pivot.y - (radius - 5.5 * scale) * a.cos());
         let p_out = Pos2::new(pivot.x + (radius + 3.5 * scale) * a.sin(), pivot.y - (radius + 3.5 * scale) * a.cos());
         let col = if red { red_scale } else { light_scale };
-        clipped.line_segment([p_in, p_out], Stroke::new(1.25 * scale, col));
+        clipped.line_segment([p_in, p_out], Stroke::new(1.3 * scale, col));
         let p_txt = Pos2::new(pivot.x + (radius + 11.5 * scale) * a.sin(), pivot.y - (radius + 11.5 * scale) * a.cos());
-        clipped.text(p_txt, Align2::CENTER_CENTER, lbl, FontId::proportional(8.2 * scale), col);
+        clipped.text(p_txt, Align2::CENTER_CENTER, lbl, FontId::proportional(8.4 * scale), col);
     }
 
-    // Channel label ("VU L" / "VU R") cleanly positioned in lower center
+    // Channel label ("VU L" / "VU R") well centered inside the dial
     clipped.text(
-        Pos2::new(face.center().x, face.bottom() - 22.0 * scale),
+        Pos2::new(inner.center().x, inner.bottom() - 32.0 * scale),
         Align2::CENTER_CENTER,
         if ch == 0 { "VU  L" } else { "VU  R" },
-        FontId::proportional(11.0 * scale),
+        FontId::proportional(11.5 * scale),
         Color32::from_rgb(214, 220, 232),
     );
 
-    // Peak LED in upper right corner
-    let led_pos = Pos2::new(face.right() - 11.0 * scale, face.top() + 10.0 * scale);
+    // Peak LED in top-right corner
+    let led_pos = Pos2::new(inner.right() - 10.0 * scale, inner.top() + 10.0 * scale);
     let led_col = if peak {
         Color32::from_rgb(255, 62, 62)
     } else {
@@ -561,11 +556,11 @@ fn paint_vu_meter(p: &egui::Painter, rect: Rect, ch: usize, needle_val: f32, pea
         clipped.circle_filled(led_pos, 7.0 * scale, Color32::from_rgba_unmultiplied(255, 62, 62, 85));
     }
 
-    // Luminous warm-amber needle
+    // Luminous warm-amber needle emerging from bottom pivot cap
     let norm = (needle_val / 1.28).clamp(0.0, 1.0);
     let angle = a_min + (a_max - a_min) * norm;
-    let tip = Pos2::new(pivot.x + (radius + 2.0 * scale) * angle.sin(), pivot.y - (radius + 2.0 * scale) * angle.cos());
-    let base_pt = Pos2::new(pivot.x + (radius * 0.25) * angle.sin(), pivot.y - (radius * 0.25) * angle.cos());
+    let tip = Pos2::new(pivot.x + (radius + 2.5 * scale) * angle.sin(), pivot.y - (radius + 2.5 * scale) * angle.cos());
+    let base_pt = Pos2::new(pivot.x + (radius * 0.14) * angle.sin(), pivot.y - (radius * 0.14) * angle.cos());
     clipped.line_segment(
         [base_pt, tip],
         Stroke::new(4.0 * scale, Color32::from_rgba_unmultiplied(255, 176, 48, 42)),
@@ -575,12 +570,10 @@ fn paint_vu_meter(p: &egui::Painter, rect: Rect, ch: usize, needle_val: f32, pea
         Stroke::new(1.8 * scale, Color32::from_rgb(255, 194, 74)),
     );
 
-    // Subtle specular glass highlight across top of VU meter
-    let sheen = Rect::from_min_max(
-        face.min,
-        Pos2::new(face.right(), face.top() + face.height() * 0.20),
-    );
-    clipped.rect_filled(sheen, CornerRadius::same(2), Color32::from_rgba_unmultiplied(255, 255, 255, 12));
+    // Physical needle pivot cap resting cleanly on the bottom edge
+    let cap_center = Pos2::new(inner.center().x, inner.bottom() + 2.0 * scale);
+    clipped.circle_filled(cap_center, 11.0 * scale, Color32::from_rgb(32, 35, 42));
+    clipped.circle_stroke(cap_center, 11.0 * scale, Stroke::new(1.0_f32, Color32::from_rgb(70, 74, 84)));
 }
 
 fn paint_volume_fader(ui: &mut Ui, rect: Rect, volume: u8, scale: f32) -> Option<u8> {
