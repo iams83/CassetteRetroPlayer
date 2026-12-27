@@ -1,0 +1,13 @@
+Cassette Retro Player
+
+Original software, cassette designs and artwork developed by Ismael Aguilera
+under the Apache License, Version 2.0.
+
+This repository incorporates substantial enhancements, new features and bug fixes
+originally developed by ro0tf1sh in the cassette-retro-player fork
+(https://github.com/ro0tf1sh/cassette-retro-player, commit 30978f22),
+licensed under the Apache License, Version 2.0.
+
+Third-party libraries managed via Maven (IamdUI, JSON-java, JLayer, MP3SPI,
+Tritonus share, VorbisSPI, Jaudiotagger, FileDrop, Commons Logging API) remain
+under their respective licences.
