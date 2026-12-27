@@ -39,6 +39,7 @@ import org.jaudiotagger.tag.TagException;
 import iamd.cassetteplayer.Cassette;
 import iamd.cassetteplayer.model.CassetteLibraryDataModel;
 import iamd.cassetteplayer.Cassette.Side;
+import iamd.cassetteplayer.audio.AudioFormats;
 import iamd.cassetteplayer.audio.MP3FilePlayerWrapper;
 import iamd.ui.AttributeEditorListener;
 import iamd.ui.BorderListPanelGenerator;
@@ -279,7 +280,7 @@ public class CassetteContentEditorWidget extends JPanel
             {
                 try
                 {
-                    currentCassette.addTracks(Side.A, files);
+                    currentCassette.addTracks(Side.A, AudioFormats.expand(files));
                 }
                 catch (IOException | JavaLayerException | CannotReadException
                         | TagException | ReadOnlyFileException
@@ -299,7 +300,7 @@ public class CassetteContentEditorWidget extends JPanel
             {
                 try
                 {
-                    currentCassette.addTracks(Side.B, files);
+                    currentCassette.addTracks(Side.B, AudioFormats.expand(files));
                 }
                 catch (IOException | JavaLayerException | CannotReadException
                         | TagException | ReadOnlyFileException

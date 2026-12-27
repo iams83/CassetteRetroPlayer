@@ -200,6 +200,9 @@ public class AudioPlayer
      * 
      * @return true if there are no more frames to decode, false otherwise.
      */
+    /** Contributed by ro0tf1sh: gain factor for every sample, set before playing. */
+    public volatile float gain = 1f;
+
     protected boolean decodeFrame() throws JavaLayerException
     {       
         try
@@ -226,6 +229,11 @@ public class AudioPlayer
                 out = audio;
                 if (out!=null)
                 {                   
+                    // Contributed by ro0tf1sh: loudness levelling & VU level meter
+                    if (this.gain != 1f)
+                        Loudness.apply(output.getBuffer(), output.getBufferLength(), this.gain);
+
+                    LevelMeter.feed(output.getBuffer(), output.getBufferLength(), Math.max(1, output.getChannelCount()));
                     out.write(output.getBuffer(), 0, output.getBufferLength());
                 }               
             }

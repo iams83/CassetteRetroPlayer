@@ -85,6 +85,26 @@ public class Cassette
         this.initialize();
     }
 
+    /** Contributed by ro0tf1sh: a cassette whose two sides are given, as from two playlists. */
+    static public Cassette createFromSides(CassettePlayerDataModel playerDataModel, String name, java.util.List<File> sideA, java.util.List<File> sideB)
+            throws FileNotFoundException, IOException, JavaLayerException, CannotReadException, TagException, ReadOnlyFileException, InvalidAudioFrameException
+    {
+        ArrayList<MP3CachedData> tracksA = new ArrayList<>(), tracksB = new ArrayList<>();
+
+        for (File file : sideA)
+            tracksA.add(MP3FilePlayerWrapper.readFile(playerDataModel, file));
+
+        for (File file : sideB)
+            tracksB.add(MP3FilePlayerWrapper.readFile(playerDataModel, file));
+
+        Cassette cassette = new Cassette(playerDataModel, tracksA, tracksB);
+
+        cassette.getCassetteSide(Side.A).setHeaderLine(name);
+        cassette.getCassetteSide(Side.B).setHeaderLine(name);
+
+        return cassette;
+    }
+
     void initialize() throws IOException, JavaLayerException, CannotReadException, TagException, ReadOnlyFileException, InvalidAudioFrameException
     {
         CassetteSide sideA = this.getCassetteSide(Side.A);

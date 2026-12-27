@@ -11,11 +11,12 @@ import java.awt.event.WindowEvent;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
 
 import javax.swing.JFrame;
 import javax.swing.JMenuItem;
+import javax.swing.JOptionPane;
 import javax.swing.JPopupMenu;
 import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
@@ -30,6 +31,8 @@ import org.jaudiotagger.audio.exceptions.InvalidAudioFrameException;
 import org.jaudiotagger.audio.exceptions.ReadOnlyFileException;
 import org.jaudiotagger.tag.TagException;
 
+import iamd.cassetteplayer.audio.AudioFormats;
+import iamd.cassetteplayer.audio.Loudness;
 import iamd.cassetteplayer.model.CassetteLibraryDataModel;
 import iamd.cassetteplayer.model.CassettePlayerDataModel;
 import iamd.cassetteplayer.model.CassettePlayerDataModel.Status;
@@ -48,8 +51,6 @@ import net.iharder.dnd.FileDrop;
 public class Main
 {
 	private static final String VERSION = "0.1.2";
-
-	private static final String[] AUDIO_FORMAT_EXT = new String[] { "mp3", "aac", "ogg" };
 
     static public void main(String[] args) throws IOException
     {
@@ -94,20 +95,62 @@ public class Main
 
                     ArrayList<File> audioFileList = new ArrayList<File>();
                     
+                    // Contributed by ro0tf1sh: playlists become cassettes of their own, a pair "... A" / "... B"
+                    // becomes one cassette with both sides. Everything else dropped together becomes one cassette.
+                    ArrayList<String> skipped = new ArrayList<String>();
+                    HashSet<File> donePlaylists = new HashSet<File>();
+
+                    for (File file : audioFiles)
+                    {
+                        if (!file.isFile() || !AudioFormats.isPlaylist(file) || !donePlaylists.add(file.getAbsoluteFile()))
+                            continue;
+
+                        File other = AudioFormats.getOtherSide(file);
+
+                        if (other != null)
+                        {
+                            donePlaylists.add(other.getAbsoluteFile());
+
+                            boolean isSideA = file.getName().compareTo(other.getName()) < 0;
+
+                            libraryDataModel.addCassette(Cassette.createFromSides(playerDataModel, AudioFormats.getCassetteName(file),
+                                    AudioFormats.readPlaylist(isSideA ? file : other, skipped),
+                                    AudioFormats.readPlaylist(isSideA ? other : file, skipped)));
+                        }
+                        else
+                        {
+                            List<File> tracks = AudioFormats.readPlaylist(file, skipped);
+
+                            if (!tracks.isEmpty())
+                            {
+                                Cassette cassette = new Cassette(playerDataModel, tracks.toArray(new File[0]));
+
+                                cassette.getCassetteSide(Cassette.Side.A).setHeaderLine(AudioFormats.getCassetteName(file));
+                                cassette.getCassetteSide(Cassette.Side.B).setHeaderLine(AudioFormats.getCassetteName(file));
+
+                                libraryDataModel.addCassette(cassette);
+                            }
+                        }
+                    }
+
                     for (File file : audioFiles)
                         this.processDroppedFile(audioFileList, file);
                     
-                    Cassette cassette = new Cassette(playerDataModel, audioFileList.toArray(new File[0]));
-                    
-                    libraryDataModel.addCassette(cassette);
+                    if (!audioFileList.isEmpty())
+                        libraryDataModel.addCassette(new Cassette(playerDataModel, audioFileList.toArray(new File[0])));
+
+                    if (!skipped.isEmpty())
+                    {
+                        JOptionPane.showMessageDialog(main, Texts.t("%d playlist entries are no music file on this computer and were left out:", skipped.size()) + "\n"
+                                + String.join("\n", skipped.subList(0, Math.min(10, skipped.size()))) + (skipped.size() > 10 ? "\n..." : ""),
+                                "Cassette Retro Player", JOptionPane.WARNING_MESSAGE);
+                    }
                 }
                 catch (IOException | InterruptedException | JavaLayerException | CannotReadException | TagException | ReadOnlyFileException | InvalidAudioFrameException e1)
                 {
                     ErrorMessage.showErrorMessage(e1);
                 }
             }
-            
-            final private Collection<String> AUDIO_FORMAT_EXT_LIST = Arrays.asList(AUDIO_FORMAT_EXT);
 
             private void processDroppedFile(ArrayList<File> audioFileList, File file)
             {
@@ -118,22 +161,14 @@ public class Main
                 }
                 else
                 {
-                    String fileName = file.toString();
-                    
-                    int indexOfExt = fileName.lastIndexOf('.');
-                    
-                    if (indexOfExt != -1)
-                    {
-                        String ext = fileName.substring(indexOfExt + 1).toLowerCase();
-                        
-                        if (this.AUDIO_FORMAT_EXT_LIST.contains(ext))
-                            audioFileList.add(file);
-                    }
+                    if (AudioFormats.isAudio(file))
+                        audioFileList.add(file);
                 }
             }
         };
         
-		new FileDrop(main.libraryWidget, fileDropListener);
+        if (!java.awt.GraphicsEnvironment.isHeadless())
+            new FileDrop(main.libraryWidget, fileDropListener);
 
         libraryDataModel.addListener(new CassetteLibraryDataModel.Listener()
         {
@@ -198,6 +233,8 @@ public class Main
                 	playerDataModel.setStatus(Status.STOP);
                 	
                     main.playerWidget.setCassete(cassette);
+                    // Contributed by ro0tf1sh: measure tracks of the active cassette first
+                    measureLoudness(libraryDataModel, cassette);
                     
                     if (!playerDataModel.setMasterGain(main.playerWidget.masterGainWidget.slider.getValue()))
                     {
@@ -476,6 +513,7 @@ public class Main
         });
         
         CassetteLibrarySerialization.open(playerDataModel, libraryDataModel);
+        measureLoudness(libraryDataModel, null);
         
         main.selectPanel(CardPanel.LIBRARY);
         
@@ -588,5 +626,27 @@ public class Main
         frame.setMinimumSize(new Dimension(
                 7 * CustomJToggleButton.BUTTON_IMAGE.getWidth(),
                 7 * CustomJToggleButton.BUTTON_IMAGE.getHeight()));
+    }
+
+    /**
+     * Contributed by ro0tf1sh: measures loudness of tracks in the background (EBU R 128).
+     */
+    static private void measureLoudness(CassetteLibraryDataModel libraryDataModel, Cassette first)
+    {
+        if (!Loudness.isEnabled())
+            return;
+
+        ArrayList<File> files = new ArrayList<File>();
+
+        for (Cassette cassette : first != null ? new Cassette[] { first } : libraryDataModel.getCassettes())
+        {
+            for (Cassette.Side side : Cassette.Side.values())
+            {
+                for (iamd.cassetteplayer.audio.MP3FilePlayerWrapper track : cassette.getCassetteSide(side).getAudioPlayersWithNoNoise())
+                    files.add(track.file);
+            }
+        }
+
+        Loudness.request(files, first != null);
     }
 }

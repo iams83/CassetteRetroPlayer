@@ -24,13 +24,8 @@ import iamd.cassetteplayer.model.CassettePlayerDataModel;
 import iamd.ui.ErrorMessage;
 import javazoom.jl.decoder.JavaLayerException;
 
-public class MP3FilePlayer
+public class MP3FilePlayer implements TrackPlayer
 {
-    public interface Listener
-    {
-        public void onStop();
-    }
-    
     final private ArrayList<Listener> listeners = new ArrayList<Listener>();
 
     public void addListener(Listener listener)
@@ -133,6 +128,8 @@ public class MP3FilePlayer
             InputStream inputStream = new ByteArrayInputStream(this.mediaContent);
 
             this.player = new AudioPlayer(inputStream);
+            // Contributed by ro0tf1sh: the blank tape (no file) is never levelled
+            this.player.gain = Loudness.getFactor(this.file);
             
             for (int i = 0; i < this.currentFrame - 1; i ++)
                 this.player.skipFrame();
@@ -257,7 +254,16 @@ public class MP3FilePlayer
         }
     }
 
-    void setTotalFrameCount(int frameCount)
+    @Override public File getFile()       { return this.file; }
+    @Override public String getArtist()   { return this.artist; }
+    @Override public String getAlbum()    { return this.album; }
+    @Override public String getTitle()    { return this.title; }
+    @Override public String getYear()     { return this.year; }
+    @Override public String getBitrate()  { return this.bitrate; }
+    @Override public String getChannels() { return this.channels; }
+
+    @Override
+    public void setTotalFrameCount(int frameCount)
     {
         this.frameCount = frameCount;
     }

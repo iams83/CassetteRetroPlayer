@@ -56,7 +56,7 @@ public class MainWindow extends JPanel
         
         JPanel contentEditorPanel = new JPanel(new BorderLayout());
         contentEditorPanel.add(this.contentEditorWidget);
-        contentEditorPanel.add(new TipJLabel("Tip: Right-click on tracks to change tracklist. Drag MP3 files into tracklists to add new tracks.", true), BorderLayout.NORTH);
+        contentEditorPanel.add(new TipJLabel(Texts.t("Tip: Right-click on tracks to change tracklist. Drag music files or playlists into tracklists to add new tracks."), true), BorderLayout.NORTH);
 
         this.currentCardPanel = CardPanel.LIBRARY;
         

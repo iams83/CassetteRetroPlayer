@@ -3,10 +3,20 @@ package iamd.cassetteplayer.serialize;
 import java.awt.Color;
 import java.io.File;
 import java.io.FileNotFoundException;
-import java.io.FileReader;
-import java.io.FileWriter;
 import java.io.IOException;
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
+
+import javax.swing.JOptionPane;
+
 import org.jaudiotagger.audio.exceptions.CannotReadException;
 import org.jaudiotagger.audio.exceptions.InvalidAudioFrameException;
 import org.jaudiotagger.audio.exceptions.ReadOnlyFileException;
@@ -31,15 +41,46 @@ public class CassetteLibrarySerialization
 {
     static final private File file = new File(System.getProperty("user.home") + File.separator + ".cassettelibrary.json");
 
+    // Contributed by ro0tf1sh: safe atomic saves & skip rewriting unchanged libraries.
+    //  - Nothing changed in the player: the file is not touched at all.
+    //  - The file was changed by someone else while the player was open:
+    //    the file stays as it is and the state of this player goes to a copy next to it.
+    //  - Otherwise the file is replaced atomically, so a crash never leaves half a library behind.
+    static private String loadedContent = null;
+    static private long loadedModified = 0, loadedLength = -1;
+
+    static private String serialize(CassetteLibraryDataModel libraryDataModel)
+    {
+        return CassetteLibrarySerialization.toJSON(libraryDataModel).toString(4);
+    }
+
+    static private void rememberFileState()
+    {
+        loadedModified = file.exists() ? file.lastModified() : 0;
+        loadedLength = file.exists() ? file.length() : -1;
+    }
+
+    static private boolean fileChangedByOthers()
+    {
+        long modified = file.exists() ? file.lastModified() : 0;
+        long length = file.exists() ? file.length() : -1;
+
+        return modified != loadedModified || length != loadedLength;
+    }
+
     static public void open(CassettePlayerDataModel playerDataModel, CassetteLibraryDataModel libraryDataModel)
     {
-        System.out.println(file);
-        
-        try (FileReader fr = new FileReader(file))
+        rememberFileState();
+
+        String stored = null;
+
+        try (Reader fr = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8))
         {
             CassetteLibrarySerialization.fromJSON(playerDataModel, libraryDataModel, new JSONTokener(fr));
+
+            stored = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
         }
-        catch (FileNotFoundException e1)
+        catch (FileNotFoundException | NoSuchFileException e1)
         {
             // Do nothing
         }
@@ -47,18 +88,78 @@ public class CassetteLibrarySerialization
         {
             ErrorMessage.showErrorMessage(e1);
         }
+
+        // Compared with what is in the file, not with what was understood from it: a library in the format of
+        // version 0.1.2 (paths only) is then stored once with the data of its tracks, and the next start does
+        // not have to read every file again. If the file could not be read, nothing counts as changed.
+        loadedContent = stored != null ? stored : serialize(libraryDataModel);
     }
     
     static public void save(CassetteLibraryDataModel libraryDataModel)
     {
-        try (FileWriter fw = new FileWriter(file))
+        String content = serialize(libraryDataModel);
+
+        if (content.equals(loadedContent))
+            return;
+
+        try
         {
-            fw.write(CassetteLibrarySerialization.toJSON(libraryDataModel).toString(4));
+            if (fileChangedByOthers())
+            {
+                File copy = new File(file.getPath() + ".player-" + new SimpleDateFormat("yyyyMMdd-HHmmss").format(new Date()));
+
+                Files.write(copy.toPath(), content.getBytes(StandardCharsets.UTF_8));
+
+                JOptionPane.showMessageDialog(null,
+                        iamd.cassetteplayer.Texts.t("The cassette library was changed by another program while this player was open.") + "\n"
+                        + iamd.cassetteplayer.Texts.t("It was left untouched. The changes made in this player were saved to:") + "\n" + copy,
+                        "Cassette Retro Player", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+
+            Path temporary = Files.createTempFile(file.toPath().toAbsolutePath().getParent(), ".cassettelibrary", ".tmp");
+
+            try
+            {
+                Files.write(temporary, content.getBytes(StandardCharsets.UTF_8));
+                try
+                {
+                    Files.move(temporary, file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                }
+                catch (AtomicMoveNotSupportedException e)
+                {
+                    Files.move(temporary, file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+            finally
+            {
+                Files.deleteIfExists(temporary);
+            }
+
+            loadedContent = content;
+            rememberFileState();
         }
         catch (IOException e1)
         {
             ErrorMessage.showErrorMessage(e1);
         }
+    }
+
+    /**
+     * Contributed by ro0tf1sh: reads a track in both library formats (plain path from 0.1.2 or cached object).
+     */
+    static private MP3CachedData toCachedData(CassettePlayerDataModel playerDataModel, Object track)
+            throws IOException, JavaLayerException, CannotReadException, TagException, ReadOnlyFileException, InvalidAudioFrameException
+    {
+        if (track instanceof JSONObject)
+            return new MP3CachedData((JSONObject) track);
+
+        MP3CachedData cachedData = MP3FilePlayerWrapper.createFromFile(playerDataModel, new File(track.toString())).getKnownFile();
+
+        if (cachedData == null)
+            throw new IOException("Cannot read " + track);
+
+        return cachedData;
     }
 
     static private JSONObject createSide(CassetteSide cassetteSideA)
@@ -148,11 +249,11 @@ public class CassetteLibrarySerialization
                 
                 ArrayList<MP3CachedData> audioFilesA = new ArrayList<>();
                 for (Object trackObject : sideA.getJSONArray("tracks"))
-                    audioFilesA.add(new MP3CachedData((JSONObject) trackObject));
+                    audioFilesA.add(toCachedData(playerDataModel, trackObject));
                 
                 ArrayList<MP3CachedData> audioFilesB = new ArrayList<>();
                 for (Object trackObject : sideB.getJSONArray("tracks"))
-                    audioFilesB.add(new MP3CachedData((JSONObject) trackObject));
+                    audioFilesB.add(toCachedData(playerDataModel, trackObject));
 
                 iamd.cassetteplayer.Cassette inputCassette = new Cassette(playerDataModel, audioFilesA, audioFilesB);
 
