@@ -98,5 +98,7 @@ final class TextsGerman
         m.put("%d of %d missing files found, %d tracks put right.", "%d von %d fehlenden Dateien gefunden, %d Titel richtiggestellt.");
         m.put("%d names occur several times in this folder and were left alone, for example:", "%d Namen kommen in diesem Ordner mehrfach vor und wurden nicht angefasst, zum Beispiel:");
         m.put("%d tracks", "%d Titel");
+        m.put("Export 3D OBJ...", "Als 3D-OBJ exportieren...");
+        m.put("Exported 3D OBJ (with MTL & textures) to:\n%s\n\nOpen it now?", "3D-OBJ (mit MTL und Texturen) exportiert nach:\n%s\n\nJetzt öffnen?");
     }
 }
