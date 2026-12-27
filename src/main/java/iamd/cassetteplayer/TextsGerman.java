@@ -41,6 +41,8 @@ final class TextsGerman
         m.put("Recording", "Aufnahme");
         m.put("The cassette library was changed by another program while this player was open.", "Die Kassetten-Bibliothek wurde von einem anderen Programm geändert, während dieser Player offen war.");
         m.put("It was left untouched. The changes made in this player were saved to:", "Sie blieb unangetastet. Die Änderungen aus diesem Player liegen in:");
+        m.put("The cassette library could not be read.", "Die Kassetten-Bibliothek konnte nicht gelesen werden.");
+        m.put("Before this player stores anything, the file is kept as a copy next to it.", "Bevor dieser Player etwas speichert, wird die Datei als Kopie daneben aufgehoben.");
         m.put("Tape machine", "Bandmaschine");
         m.put("Counter reset: sets the counter to 000 at this place of the tape", "Nulltaste: stellt das Zählwerk an dieser Bandstelle auf 000");
         m.put("Memory stop: rewinding stops where the counter reads 000", "Memory-Stopp: der Rücklauf hält, wo das Zählwerk 000 zeigt");

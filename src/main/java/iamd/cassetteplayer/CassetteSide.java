@@ -258,6 +258,10 @@ public class CassetteSide
             
             return false;
         }
+
+        // Contributed by ro0tf1sh: open next track in background so transitions do not block the UI
+        if (this.currentAudioPlayer < this.audioPlayers.size() - 1)
+            this.audioPlayers.get(this.currentAudioPlayer + 1).prepare();
         
         return true;
     }
@@ -270,16 +274,6 @@ public class CassetteSide
             return;
         
         audioPlayer.stop();
-    }
-
-    public void debug()
-    {
-        MP3FilePlayerWrapper audioPlayer = this.getAudioPlayer();
-        
-        if (audioPlayer == null)
-            return;
-        
-        audioPlayer.debug();
     }
 
     public int getTotalFrameCount()

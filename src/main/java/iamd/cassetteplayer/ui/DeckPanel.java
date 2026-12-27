@@ -24,8 +24,6 @@ import java.io.BufferedInputStream;
 import java.util.ArrayList;
 
 import javax.sound.sampled.AudioSystem;
-import javax.sound.sampled.Clip;
-import javax.sound.sampled.FloatControl;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
@@ -34,9 +32,9 @@ import javax.swing.ToolTipManager;
 import iamd.cassetteplayer.Cassette;
 import iamd.cassetteplayer.CassetteSide;
 import iamd.cassetteplayer.Main;
-import iamd.cassetteplayer.Texts;
 import iamd.cassetteplayer.audio.LevelMeter;
 import iamd.cassetteplayer.audio.MechanicSounds;
+import iamd.cassetteplayer.audio.NoiseClip;
 import iamd.cassetteplayer.audio.TapeMachine;
 import iamd.cassetteplayer.audio.MP3FilePlayerWrapper;
 import iamd.cassetteplayer.model.CassetteLibraryDataModel;
@@ -138,14 +136,12 @@ public class DeckPanel extends JComponent
     private TransportKey hoveredTransportKey = null;
     private boolean clickEnabled = true;
     private int clickCount = 0;
-    private Clip clickClip = null;
+    private NoiseClip clickClip = null;
     {
         try
         {
             if (Boolean.getBoolean("cassette.silent"))
                 throw new IllegalStateException("silent");
-
-            this.clickClip = AudioSystem.getClip();
 
             try (javax.sound.sampled.AudioInputStream stream = AudioSystem.getAudioInputStream(
                     new BufferedInputStream(Main.class.getResourceAsStream("buttons/button14.wav"))))
@@ -165,7 +161,7 @@ public class DeckPanel extends JComponent
                     }
                 }
 
-                this.clickClip.open(format, pcm, 0, pcm.length);
+                this.clickClip = new NoiseClip("KEY_CLICK", format, pcm);
             }
         }
         catch (Exception exc)
@@ -190,11 +186,11 @@ public class DeckPanel extends JComponent
     final private long[] peakUntil = new long[2];
     private long lastTick = System.nanoTime();
 
-    // Contributed by ro0tf1sh: partial repainting of counter/VU region (20 FPS) and full repaint every 0.4s
+    // Contributed by ro0tf1sh: two-layer painting (static layer + moving needles/counter)
     static final private double FAST_WIDTH = 532;
-    static final private int SLOW_EVERY = 8;
+    static final private int SLOW_EVERY = 2, SLOW_LIMIT = 40;
     private int slowTicks = 0;
-    private boolean partial = false;
+    private String shownStillState = null;
     final private double[] paintedNeedle = { -1, -1 };
     final private boolean[] paintedPeak = new boolean[2];
     private double paintedCounter = Double.NaN;
@@ -325,18 +321,7 @@ public class DeckPanel extends JComponent
         this.clickCount++;
 
         if (this.clickClip != null)
-        {
-            this.clickClip.setFramePosition(0);
-
-            if (this.clickClip.isControlSupported(FloatControl.Type.MASTER_GAIN) && this.playerDataModel.getMasterGain() >= 0)
-            {
-                FloatControl ctrl = (FloatControl) this.clickClip.getControl(FloatControl.Type.MASTER_GAIN);
-                float val = ctrl.getMinimum() + (ctrl.getMaximum() - ctrl.getMinimum()) * this.playerDataModel.getMasterGain() / 100f;
-                ctrl.setValue(val);
-            }
-
-            this.clickClip.start();
-        }
+            this.clickClip.play(this.playerDataModel.getMasterGain());
     }
 
     public void popAllButtons()
@@ -615,13 +600,59 @@ public class DeckPanel extends JComponent
         if (this.getHeight() != this.getPreferredSize().height)
             this.revalidate();
 
-        if (++ this.slowTicks >= SLOW_EVERY)
+        // Contributed by ro0tf1sh: repaint full panel only when still state changes (checked every 0.1s, forced every 2s)
+        if (++ this.slowTicks % SLOW_EVERY == 0)
         {
-            this.slowTicks = 0;
-            this.repaint();
+            String shown = this.getStillState();
+
+            if (!shown.equals(this.shownStillState) || this.slowTicks >= SLOW_LIMIT)
+            {
+                this.slowTicks = 0;
+                this.shownStillState = shown;
+                this.repaint();
+
+                return;
+            }
         }
-        else if (this.hasMoved())
+
+        if (this.hasMoved())
             this.repaint(this.getFastRegion());
+    }
+
+    private String getStillState()
+    {
+        StringBuilder state = new StringBuilder();
+        Cassette cassette = this.libraryDataModel.getCurrentCassette();
+
+        state.append(this.playerDataModel.getStatus()).append('|').append(this.getWidth())
+             .append('|').append(this.playerDataModel.getMasterGain())
+             .append('|').append(this.latchedStatus).append('|').append(this.paused)
+             .append('|').append(this.pressedMomentaryKey).append('|').append(this.hoveredTransportKey).append('|');
+
+        if (cassette != null)
+        {
+            CassetteSide side = cassette.getCurrentCassetteSide();
+            state.append(System.identityHashCode(cassette)).append(side.getSide())
+                 .append(side.getCurrentTrackIndex()).append('/').append(side.getAudioPlayers().size());
+        }
+
+        boolean recording = this.isRecording();
+        state.append('|').append(recording);
+
+        if (this.recorder != null)
+        {
+            state.append(this.recorder.isAvailable());
+            if (recording)
+                state.append((int) this.recorder.getSeconds()).append(this.recorder.isStopping()).append(System.nanoTime() / 400_000_000L % 2);
+        }
+
+        TapeMachine.State machine = this.tapeMachine.getState();
+        state.append('|').append(machine).append(this.tapeMachine.getLastError()).append(this.tapeMachine.hasSettings());
+
+        if (machine == TapeMachine.State.BUSY)
+            state.append(System.nanoTime() / 300_000_000L % 2);
+
+        return state.toString();
     }
 
     /** Moves the needles on by this time. Separate from the timer so a test can call it. */
@@ -720,10 +751,20 @@ public class DeckPanel extends JComponent
 
     // ---------------------------------------------------------------- painting
 
-    private java.awt.image.BufferedImage frame = null;
+    /** Two-layer buffers: cached still layer (plate, VU faces, switches, volume fader, transport bar) + live frame. */
+    private java.awt.image.BufferedImage still = null, frame = null;
+
+    static private void setQuality(Graphics2D g2)
+    {
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+        g2.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
+    }
 
     /**
-     * Contributed by ro0tf1sh: paint front panel into an off-screen HiDPI-aware buffer to reduce CPU usage.
+     * Contributed by ro0tf1sh: two-layer HiDPI off-screen rendering. The static panel layer is only
+     * rebuilt when something changes; 20 FPS meter/counter ticks copy it and draw only moving parts.
      */
     @Override
     protected void paintComponent(Graphics g)
@@ -740,9 +781,15 @@ public class DeckPanel extends JComponent
 
         if (this.frame == null || this.frame.getWidth() != frameWidth || this.frame.getHeight() != frameHeight)
         {
+            this.still = new java.awt.image.BufferedImage(frameWidth, frameHeight, java.awt.image.BufferedImage.TYPE_INT_RGB);
             this.frame = new java.awt.image.BufferedImage(frameWidth, frameHeight, java.awt.image.BufferedImage.TYPE_INT_RGB);
             asked = null;
         }
+
+        boolean movingOnly = asked != null && asked.width < width && this.getFastRegion().contains(asked);
+
+        if (!movingOnly)
+            this.paintStill(width, height, pixels);
 
         Graphics2D g2 = this.frame.createGraphics();
 
@@ -750,40 +797,15 @@ public class DeckPanel extends JComponent
         {
             g2.scale(pixels, pixels);
             g2.setClip(asked != null ? asked : new java.awt.Rectangle(0, 0, width, height));
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
-            g2.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
+            g2.drawImage(this.still, 0, 0, width, height, null);
 
-            g2.setPaint(new GradientPaint(0, 0, PANEL_TOP, 0, getHeight(), PANEL_BOTTOM));
-            g2.fillRect(0, 0, getWidth(), getHeight());
-            g2.setColor(new Color(255, 255, 255, 28));
-            g2.drawLine(0, 0, getWidth(), 0);
-            g2.setColor(new Color(0, 0, 0, 120));
-            g2.drawLine(0, getHeight() - 1, getWidth(), getHeight() - 1);
-
-            this.scale = getScaleFor(getWidth());
-            this.offsetX = Math.max(0, (getWidth() - REF_WIDTH * this.scale) / 2);
-
+            setQuality(g2);
             g2.translate(this.offsetX, 0);
             g2.scale(this.scale, this.scale);
 
-            this.partial = asked != null && asked.width < this.getWidth() && this.getFastRegion().contains(asked);
-
-            if (!this.partial)
-                this.hits.clear();
-
-            paintCounter(g2, 16, 8);
-            paintMeter(g2, 192, 8, 0, "L");
-            paintMeter(g2, 362, 8, 1, "R");
-
-            if (!this.partial)
-            {
-                paintDisplay(g2, 540, 8, 404, 30);
-                paintSwitches(g2, 540, 44, 404);
-                paintVolumeFader(g2, VOL_X, VOL_Y, VOL_W, VOL_H);
-                paintTransportBar(g2);
-            }
+            paintCounterMoving(g2, 16, 8);
+            paintMeterMoving(g2, 192, 8, 0);
+            paintMeterMoving(g2, 362, 8, 1);
 
             long now = System.nanoTime();
 
@@ -801,6 +823,45 @@ public class DeckPanel extends JComponent
         }
 
         g.drawImage(this.frame, 0, 0, width, height, null);
+    }
+
+    /** Paints all static elements of the deck (including volume fader and transport bar) and refreshes hit targets. */
+    private void paintStill(int width, int height, double pixels)
+    {
+        Graphics2D g2 = this.still.createGraphics();
+
+        try
+        {
+            g2.scale(pixels, pixels);
+            setQuality(g2);
+
+            g2.setPaint(new GradientPaint(0, 0, PANEL_TOP, 0, height, PANEL_BOTTOM));
+            g2.fillRect(0, 0, width, height);
+            g2.setColor(new Color(255, 255, 255, 28));
+            g2.drawLine(0, 0, width, 0);
+            g2.setColor(new Color(0, 0, 0, 120));
+            g2.drawLine(0, height - 1, width, height - 1);
+
+            this.scale = getScaleFor(width);
+            this.offsetX = Math.max(0, (width - REF_WIDTH * this.scale) / 2);
+
+            g2.translate(this.offsetX, 0);
+            g2.scale(this.scale, this.scale);
+
+            this.hits.clear();
+
+            paintCounter(g2, 16, 8);
+            paintMeter(g2, 192, 8, "L");
+            paintMeter(g2, 362, 8, "R");
+            paintDisplay(g2, 540, 8, 404, 30);
+            paintSwitches(g2, 540, 44, 404);
+            paintVolumeFader(g2, VOL_X, VOL_Y, VOL_W, VOL_H);
+            paintTransportBar(g2);
+        }
+        finally
+        {
+            g2.dispose();
+        }
     }
 
     static private Font font(int size, boolean bold)
@@ -828,14 +889,7 @@ public class DeckPanel extends JComponent
     {
         label(g2, "COUNTER", x, y + 9);
 
-        double value = getCounter();
-        int whole = (int) Math.floor(value);
-        double roll = value - whole;
-        int[] digits = { whole / 100 % 10, whole / 10 % 10, whole % 10 };
-        // A wheel turns only while the wheel to its right passes from 9 to 0
-        double[] rolls = { digits[1] == 9 && digits[2] == 9 ? roll : 0, digits[2] == 9 ? roll : 0, roll };
-
-        double wheelWidth = 26, wheelHeight = 38, top = y + 16;
+        double wheelWidth = WHEEL_WIDTH, wheelHeight = WHEEL_HEIGHT, top = y + 16;
 
         inset(g2, new RoundRectangle2D.Double(x - 3, top - 3, 3 * wheelWidth + 10, wheelHeight + 6, 6, 6), KEY_DARK);
 
@@ -849,19 +903,6 @@ public class DeckPanel extends JComponent
             g2.clip(wheel);
             g2.setPaint(new GradientPaint(0, (float) top, new Color(0x8f8a78), 0, (float) (top + wheelHeight / 2), new Color(0xf7f2e2), true));
             g2.fill(wheel);
-
-            g2.setFont(font(28, true));
-            g2.setColor(i == 2 ? new Color(0xb32025) : new Color(0x1a1a1a));
-
-            FontMetrics metrics = g2.getFontMetrics();
-
-            for (int step = 0; step < 2; step ++)
-            {
-                String digit = String.valueOf((digits[i] + step) % 10);
-                double baseline = top + wheelHeight / 2 + metrics.getAscent() * 0.36 + (step - rolls[i]) * wheelHeight;
-
-                g2.drawString(digit, (float) (wheel.getCenterX() - metrics.stringWidth(digit) / 2.), (float) baseline);
-            }
         }
 
         g2.setClip(oldClip);
@@ -876,7 +917,7 @@ public class DeckPanel extends JComponent
         g2.draw(key);
         label(g2, "RESET", x + 3 * wheelWidth + 14, top + 46);
 
-        if (!this.partial) this.hits.add(new Hit(key, "Counter reset: sets the counter to 000 at this place of the tape", new Runnable()
+        this.hits.add(new Hit(key, "Counter reset: sets the counter to 000 at this place of the tape", new Runnable()
         {
             @Override
             public void run()
@@ -895,18 +936,56 @@ public class DeckPanel extends JComponent
             }
         });
 
-        // Time: played and what is left of this side
+        label(g2, "TIME", x, y + 98);
+        label(g2, "REMAINING", x + 66, y + 98);
+    }
+
+    static final private double WHEEL_WIDTH = 26, WHEEL_HEIGHT = 38;
+    static final private Color WHEEL_DIGIT = new Color(0x1a1a1a), WHEEL_LAST_DIGIT = new Color(0xb32025);
+    static final private Font WHEEL_FONT = font(28, true), TIME_FONT = new Font(Font.MONOSPACED, Font.BOLD, 15);
+
+    /** What moves at the counter: the digits on the wheels and the time. */
+    private void paintCounterMoving(Graphics2D g2, double x, double y)
+    {
+        double value = getCounter();
+        int whole = (int) Math.floor(value);
+        double roll = value - whole;
+        int[] digits = { whole / 100 % 10, whole / 10 % 10, whole % 10 };
+        double[] rolls = { digits[1] == 9 && digits[2] == 9 ? roll : 0, digits[2] == 9 ? roll : 0, roll };
+
+        double wheelWidth = WHEEL_WIDTH, wheelHeight = WHEEL_HEIGHT, top = y + 16;
+
+        Shape oldClip = g2.getClip();
+        g2.setFont(WHEEL_FONT);
+        FontMetrics metrics = g2.getFontMetrics();
+
+        for (int i = 0; i < 3; i ++)
+        {
+            Rectangle2D wheel = new Rectangle2D.Double(x + 2 + i * wheelWidth, top, wheelWidth - 2, wheelHeight);
+
+            g2.setClip(oldClip);
+            g2.clip(wheel);
+            g2.setColor(i == 2 ? WHEEL_LAST_DIGIT : WHEEL_DIGIT);
+
+            for (int step = 0; step < (rolls[i] > 0 ? 2 : 1); step ++)
+            {
+                String digit = String.valueOf((digits[i] + step) % 10);
+                double baseline = top + wheelHeight / 2 + metrics.getAscent() * 0.36 + (step - rolls[i]) * wheelHeight;
+                g2.drawString(digit, (float) (wheel.getCenterX() - metrics.stringWidth(digit) / 2.), (float) baseline);
+            }
+        }
+
+        g2.setClip(oldClip);
+
         CassetteSide side = getSide();
         double remaining = side != null ? Math.max(0, side.getDurationSeconds() - side.getPositionSeconds()) : 0;
         double position = side != null ? side.getPositionSeconds() + getTakeSeconds() : 0;
 
-        g2.setFont(new Font(Font.MONOSPACED, Font.BOLD, 15));
+        g2.setFont(TIME_FONT);
         g2.setColor(AMBER);
         g2.drawString(time(position), (float) x, (float) (y + 84));
         g2.setColor(TEXT);
         g2.drawString("-" + time(remaining), (float) (x + 66), (float) (y + 84));
-        label(g2, "TIME", x, y + 98);
-        label(g2, "REMAINING", x + 66, y + 98);
     }
 
     static public String time(double seconds)
@@ -916,9 +995,14 @@ public class DeckPanel extends JComponent
         return String.format("%02d:%02d", whole / 60, whole % 60);
     }
 
-    private void paintMeter(Graphics2D g2, double x, double y, int channel, String name)
+    static final private double METER_WIDTH = 160, METER_HEIGHT = 116, METER_RADIUS = 118, METER_SWEEP = Math.toRadians(32);
+    static final private double METER_FULL_SCALE = Math.pow(10, 3. / 20);
+    static final private Color PEAK_OFF = new Color(0x7a1f22), NEEDLE = new Color(0x101010), NEEDLE_SHADOW = new Color(0, 0, 0, 50);
+    static final private BasicStroke NEEDLE_STROKE = new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND), NEEDLE_SHADOW_STROKE = new BasicStroke(2.2f);
+
+    private void paintMeter(Graphics2D g2, double x, double y, String name)
     {
-        double width = 160, height = 116;
+        double width = METER_WIDTH, height = METER_HEIGHT;
         Shape face = new RoundRectangle2D.Double(x, y, width, height, 8, 8);
 
         inset(g2, new RoundRectangle2D.Double(x - 3, y - 3, width + 6, height + 6, 10, 10), KEY_DARK);
@@ -930,9 +1014,9 @@ public class DeckPanel extends JComponent
         g2.clip(face);
 
         // The needle turns around a point below the face
-        double pivotX = x + width / 2, pivotY = y + height + 30, radius = 118;
-        double sweep = Math.toRadians(32);
-        double fullScale = Math.pow(10, 3. / 20);
+        double pivotX = x + width / 2, pivotY = y + height + 30, radius = METER_RADIUS;
+        double sweep = METER_SWEEP;
+        double fullScale = METER_FULL_SCALE;
 
         g2.setStroke(new BasicStroke(1.4f));
 
@@ -979,21 +1063,31 @@ public class DeckPanel extends JComponent
         g2.setFont(font(10, true));
         g2.drawString(name, (float) (x + 9), (float) (y + height - 9));
 
-        // Peak lamp
+        g2.setClip(oldClip);
+    }
+
+    /** What moves at a meter: the peak lamp and the needle. */
+    private void paintMeterMoving(Graphics2D g2, double x, double y, int channel)
+    {
+        double width = METER_WIDTH, height = METER_HEIGHT;
+        double pivotX = x + width / 2, pivotY = y + height + 30, radius = METER_RADIUS;
+
+        Shape oldClip = g2.getClip();
+        g2.clip(new RoundRectangle2D.Double(x, y, width, height, 8, 8));
+
         boolean peak = System.nanoTime() < this.peakUntil[channel];
 
-        g2.setColor(peak ? RED : new Color(0x7a1f22));
+        g2.setColor(peak ? RED : PEAK_OFF);
         g2.fill(new Ellipse2D.Double(x + width - 18, y + height - 18, 9, 9));
 
-        // Needle, a little beyond full scale is the stop
-        double position = Math.min(1.06, this.needle[channel] / fullScale);
-        double angle = -sweep + 2 * sweep * position;
+        double position = Math.min(1.06, this.needle[channel] / METER_FULL_SCALE);
+        double angle = -METER_SWEEP + 2 * METER_SWEEP * position;
 
-        g2.setColor(new Color(0, 0, 0, 50));
-        g2.setStroke(new BasicStroke(2.2f));
+        g2.setColor(NEEDLE_SHADOW);
+        g2.setStroke(NEEDLE_SHADOW_STROKE);
         g2.draw(new Line2D.Double(pivotX + 2, pivotY + 2, pivotX + 2 + Math.sin(angle) * (radius + 6), pivotY + 2 - Math.cos(angle) * (radius + 6)));
-        g2.setColor(new Color(0x101010));
-        g2.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g2.setColor(NEEDLE);
+        g2.setStroke(NEEDLE_STROKE);
         g2.draw(new Line2D.Double(pivotX, pivotY, pivotX + Math.sin(angle) * (radius + 6), pivotY - Math.cos(angle) * (radius + 6)));
 
         g2.setClip(oldClip);
@@ -1271,13 +1365,10 @@ public class DeckPanel extends JComponent
         g2.drawString(readout, (float) (x + (width - rfm.stringWidth(readout)) / 2.0), (float) (y + height - 3));
 
         // Register tooltip hit area (drag & mouse-wheel handled directly by DeckPanel listeners)
-        if (!this.partial)
-        {
-            String tip = available
-                    ? "Volume: drag the fader or scroll the mouse wheel"
-                    : "Error: master volume adjustment is not available.";
-            this.hits.add(new Hit(housing, tip, null));
-        }
+        String tip = available
+                ? "Volume: drag the fader or scroll the mouse wheel"
+                : "Error: master volume adjustment is not available.";
+        this.hits.add(new Hit(housing, tip, null));
     }
 
     /** Integrated lower row of 7 physical brushed-metal cassette deck transport keys. */
@@ -1409,20 +1500,17 @@ public class DeckPanel extends JComponent
         g2.drawString(caption, (float) (cx - fm.stringWidth(caption) / 2.0), (float) (ky + kh - 4.5));
 
         // Register tooltip hit
-        if (!this.partial)
+        String tip = switch (tk)
         {
-            String tip = switch (tk)
-            {
-                case EJECT -> "EJECT - Go to library";
-                case STOP -> "STOP";
-                case RWND -> "RWND";
-                case PLAY -> "PLAY";
-                case FFWD -> "FFWD";
-                case PAUSE -> "PAUSE";
-                case REVERSE -> "REVERSE";
-            };
-            this.hits.add(new Hit(r, tip, null));
-        }
+            case EJECT -> "EJECT - Go to library";
+            case STOP -> "STOP";
+            case RWND -> "RWND";
+            case PLAY -> "PLAY";
+            case FFWD -> "FFWD";
+            case PAUSE -> "PAUSE";
+            case REVERSE -> "REVERSE";
+        };
+        this.hits.add(new Hit(r, tip, null));
     }
 
     private static void paintTransportGlyph(Graphics2D g2, TransportKey tk, double cx, double cy, Color color)
@@ -1754,8 +1842,7 @@ public class DeckPanel extends JComponent
             g2.drawString(text, (float) (x + (width - metrics.stringWidth(text)) / 2.), (float) (y + height / 2 + metrics.getAscent() * 0.36));
         }
 
-        if (!this.partial)
-            this.hits.add(new Hit(shape, tip, enabled ? action : null));
+        this.hits.add(new Hit(shape, tip, enabled ? action : null));
     }
 
     /** A small lamp. */

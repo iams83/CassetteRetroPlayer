@@ -142,8 +142,39 @@ public class MP3FilePlayerWrapper
 	final public File file;
 	final private double frameTime;
 	
-	private TrackPlayer actualMp3FilePlayer;
-	private MP3CachedData cachedData;
+	// Contributed by ro0tf1sh: both can be set by the background thread that prepares the next track
+	private volatile TrackPlayer actualMp3FilePlayer;
+	private volatile MP3CachedData cachedData;
+
+	static final private java.util.concurrent.ExecutorService PREPARER = java.util.concurrent.Executors.newSingleThreadExecutor(runnable ->
+	{
+		Thread thread = new Thread(runnable, "next track");
+
+		thread.setDaemon(true);
+
+		return thread;
+	});
+
+	/**
+	 * Contributed by ro0tf1sh: opens the file of this track in the background so track transitions do not block the EDT.
+	 */
+	public void prepare()
+	{
+		if (this.actualMp3FilePlayer != null || this.file == null)
+			return;
+
+		PREPARER.execute(() ->
+		{
+			try
+			{
+				this.getActualMP3FilePlayer();
+			}
+			catch (RuntimeException e)
+			{
+				System.err.println("Cannot prepare " + this.file + ": " + e);
+			}
+		});
+	}
 
     public MP3FilePlayerWrapper(CassettePlayerDataModel playerDataModel, File file, InputStream is, double frameTime) throws IOException, JavaLayerException, CannotReadException, TagException, ReadOnlyFileException, InvalidAudioFrameException
     {
@@ -172,7 +203,7 @@ public class MP3FilePlayerWrapper
 		this.cachedData = cachedData;
 	}
 
-	private TrackPlayer getActualMP3FilePlayer()
+	private synchronized TrackPlayer getActualMP3FilePlayer()
 	{
 		if (this.actualMp3FilePlayer != null)
 			return this.actualMp3FilePlayer;
@@ -340,7 +371,7 @@ public class MP3FilePlayerWrapper
 		return this.getActualMP3FilePlayer().getCurrentFrame();
 	}
 
-	public void setCurrentFrame(int frame) throws IOException, InterruptedException
+	public synchronized void setCurrentFrame(int frame) throws IOException, InterruptedException
 	{
 		this.getCachedData().setCurrentFrame(frame);
 		
@@ -348,7 +379,7 @@ public class MP3FilePlayerWrapper
 			this.actualMp3FilePlayer.setCurrentFrame(frame);
 	}
 
-	private void setTotalFrameCount(int maxTotalFrame)
+	private synchronized void setTotalFrameCount(int maxTotalFrame)
 	{
 		this.getCachedData().setTotalFrameCount(maxTotalFrame);
 		
@@ -381,11 +412,6 @@ public class MP3FilePlayerWrapper
 	public String getTrackLengthAsString()
 	{
 		return MP3FilePlayer.getTrackLengthAsString(this.getTrackLength());
-	}
-
-	public void debug()
-	{
-		this.getActualMP3FilePlayer().debug();
 	}
 
 	/** Contributed by ro0tf1sh: the file is gone or cannot be read. */

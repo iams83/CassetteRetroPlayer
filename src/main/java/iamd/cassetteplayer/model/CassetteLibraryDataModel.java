@@ -44,8 +44,11 @@ public class CassetteLibraryDataModel
         
         this.cassettes.remove(indexOfCassetteToRemove);
         
-        if (indexOfCassetteToRemove == this.cassettes.size())
+        // Contributed by ro0tf1sh: keep the active deck cassette index valid when removing another cassette
+        if (indexOfCassetteToRemove == this.currentCassetteIndex)
             this.currentCassetteIndex = -1;
+        else if (indexOfCassetteToRemove >= 0 && indexOfCassetteToRemove < this.currentCassetteIndex)
+            this.currentCassetteIndex --;
 
         for (Listener listener : this.listeners)
             listener.onCasseteListUpdated();

@@ -74,5 +74,4 @@ public class MissingTrackPlayer implements TrackPlayer
     @Override public int getTotalFrameCount() { return this.frameCount; }
     @Override public void setTotalFrameCount(int frameCount) { this.frameCount = frameCount; }
     @Override public double getTrackLength() { return this.known != null ? this.known.trackLength : 0; }
-    @Override public void debug() { System.out.println("missing: " + this.file); }
 }

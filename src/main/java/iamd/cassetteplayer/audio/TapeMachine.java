@@ -57,7 +57,8 @@ public class TapeMachine
         return thread;
     });
 
-    private volatile int pending = 0;
+    /** Commands that wait or run. Counted up by the window and down by the worker. */
+    final private java.util.concurrent.atomic.AtomicInteger pending = new java.util.concurrent.atomic.AtomicInteger();
     private volatile String lastError = null;
 
     private TapeMachine(File folder, File stateFile)
@@ -131,7 +132,7 @@ public class TapeMachine
         if (this.commandOn == null)
             return State.MISSING;
 
-        if (this.pending > 0)
+        if (this.pending.get() > 0)
             return State.BUSY;
 
         return this.isOn() ? State.ON : State.OFF;
@@ -165,7 +166,7 @@ public class TapeMachine
         if (this.commandOn == null)
             return;
 
-        this.pending ++;
+        this.pending.incrementAndGet();
 
         this.worker.execute(new Runnable()
         {
@@ -187,7 +188,7 @@ public class TapeMachine
                 }
                 finally
                 {
-                    pending --;
+                    pending.decrementAndGet();
 
                     if (whenDone != null)
                         whenDone.run();

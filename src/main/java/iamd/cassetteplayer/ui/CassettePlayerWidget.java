@@ -44,7 +44,8 @@ public class CassettePlayerWidget extends GraphicsPanel
         this.listeners.add(listener);
     }
 
-    private int rotation;
+    /** Contributed by ro0tf1sh: fractional rotation steps so 2.5 winding speed is smooth. */
+    private double rotation;
     private java.util.function.BooleanSupplier recording = null;
 
     // True 3D 180-degree left-to-right flip animation state
@@ -255,6 +256,7 @@ public class CassettePlayerWidget extends GraphicsPanel
     }
     
     private int idleTicks = 0;
+    private long shownAtWholePicture = Long.MIN_VALUE;
 
     protected void tick()
     {
@@ -304,10 +306,17 @@ public class CassettePlayerWidget extends GraphicsPanel
 
             this.rotation += factor;
 
-            // Repaint smoothly while moving (CassettePainter already restricts 3D rasterization to movingBounds)
-            if (++ this.idleTicks >= 14)
+            // Contributed by ro0tf1sh: throttle idle repaints to ~0.5 Hz when nothing changes
+            long shown = 31L * System.identityHashCode(currentCassette) + currentFrame
+                    + ((long) currentCassette.getCurrentSide().ordinal() << 28)
+                    + (this.caseShown ? 1L << 40 : 0)
+                    + ((long) this.cassettePlayerDataModel.getMasterGain() << 44);
+            boolean still = factor == 0 && shown == this.shownAtWholePicture;
+
+            if (++ this.idleTicks >= (still ? 66 : 14))
             {
                 this.idleTicks = 0;
+                this.shownAtWholePicture = shown;
                 repaint();
             }
             else if (factor != 0 && !this.caseShown && (Math.abs(factor) > 1 || this.idleTicks % 2 == 0))
@@ -370,11 +379,11 @@ public class CassettePlayerWidget extends GraphicsPanel
 
         if (isFlipping() && this.flipOutgoingSide != null)
         {
-            currentCassette.paintFlip3D(g2, tx2, getSize(), this.flipOutgoingSide, this.flipProgress, this.rotation);
+            currentCassette.paintFlip3D(g2, tx2, getSize(), this.flipOutgoingSide, this.flipProgress, (int) Math.floor(this.rotation));
         }
         else
         {
-            currentCassette.paint(g2, getSize(), tx2, currentCassette.getCurrentSide(), this.rotation);
+            currentCassette.paint(g2, getSize(), tx2, currentCassette.getCurrentSide(), (int) Math.floor(this.rotation));
         }
 
         if (this.caseShown)

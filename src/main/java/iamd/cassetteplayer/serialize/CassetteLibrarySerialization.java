@@ -68,8 +68,13 @@ public class CassetteLibrarySerialization
         return modified != loadedModified || length != loadedLength;
     }
 
+    /** True while the file holds something that was not understood when it was read. */
+    static private boolean incomplete = false;
+
     static public void open(CassettePlayerDataModel playerDataModel, CassetteLibraryDataModel libraryDataModel)
     {
+        incomplete = false;
+
         rememberFileState();
 
         String stored = null;
@@ -115,6 +120,14 @@ public class CassetteLibrarySerialization
                         + iamd.cassetteplayer.Texts.t("It was left untouched. The changes made in this player were saved to:") + "\n" + copy,
                         "Cassette Retro Player", JOptionPane.WARNING_MESSAGE);
                 return;
+            }
+
+            // Contributed by ro0tf1sh: preserve unreadable library file before overwriting
+            if (incomplete && file.isFile())
+            {
+                Files.copy(file.toPath(), new File(file.getPath() + ".unreadable-" + new SimpleDateFormat("yyyyMMdd-HHmmss").format(new Date())).toPath());
+
+                incomplete = false;
             }
 
             Path temporary = Files.createTempFile(file.toPath().toAbsolutePath().getParent(), ".cassettelibrary", ".tmp");
@@ -230,6 +243,14 @@ public class CassetteLibrarySerialization
         }
         catch(JSONException e)
         {
+            // Contributed by ro0tf1sh: do not silently treat an unreadable library file as empty
+            incomplete = true;
+
+            JOptionPane.showMessageDialog(null,
+                    iamd.cassetteplayer.Texts.t("The cassette library could not be read.") + "\n"
+                    + iamd.cassetteplayer.Texts.t("Before this player stores anything, the file is kept as a copy next to it.") + "\n" + file + "\n" + e.getMessage(),
+                    "Cassette Retro Player", JOptionPane.WARNING_MESSAGE);
+
             return;
         }
         
@@ -287,6 +308,8 @@ public class CassetteLibrarySerialization
                     | TagException | ReadOnlyFileException
                     | InvalidAudioFrameException | JSONException | InterruptedException e)
             {
+                incomplete = true;
+
                 ErrorMessage.showErrorMessage(e);
             }
         }

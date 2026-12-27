@@ -1,6 +1,7 @@
 package iamd.cassetteplayer.model;
 
-import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 public class CassettePlayerDataModel
 {
@@ -9,7 +10,8 @@ public class CassettePlayerDataModel
         public void onMasterGainChanged(int masterGainPercentage);
     }
     
-    final private ArrayList<Listener> listeners = new ArrayList<Listener>();
+    // Contributed by ro0tf1sh: audio threads add/remove listeners and read status/volume concurrently with EDT
+    final private List<Listener> listeners = new CopyOnWriteArrayList<Listener>();
 
     public void addListener(Listener listener)
     {
@@ -30,9 +32,9 @@ public class CassettePlayerDataModel
         FFWD;
     }
     
-    private Status status;
+    private volatile Status status;
     
-    private int masterGainPercentage = 75;
+    private volatile int masterGainPercentage = 75;
 
     public Status getStatus()
     {

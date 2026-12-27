@@ -236,7 +236,7 @@ public class FfmpegFilePlayer implements TrackPlayer
                             if (gain == null)
                                 playerDataModel.setMasterGain(-1);
                             else
-                                gain.setValue(gain.getMinimum() + (gain.getMaximum() - gain.getMinimum()) * masterGainPercentage / 100);
+                                MasterGain.set(gain, masterGainPercentage);
                         }
                     };
 
@@ -280,10 +280,10 @@ public class FfmpegFilePlayer implements TrackPlayer
                         reachedEnd = !closed;
                     }
                 }
-                catch (IOException e)
+                catch (IOException | RuntimeException e)
                 {
                     if (!closed)
-                        failure = e;
+                        failure = e instanceof IOException ? (IOException) e : new IOException(e);
                 }
                 finally
                 {
@@ -437,11 +437,5 @@ public class FfmpegFilePlayer implements TrackPlayer
     public double getTrackLength()
     {
         return this.frameCount * this.frameTime;
-    }
-
-    @Override
-    public void debug()
-    {
-        System.out.println(this.getCurrentFrame() + "/" + this.getTotalFrameCount() + " " + this.artist + " " + this.album + " " + this.title);
     }
 }

@@ -180,11 +180,6 @@ public class Cassette
         return this.getCurrentCassetteSide().rwnd();
     }
 
-    public void debug()
-    {
-        this.getCurrentCassetteSide().debug();
-    }
-
     public boolean play() throws IOException, JavaLayerException
     {
         return this.getCurrentCassetteSide().play();
@@ -202,7 +197,10 @@ public class Cassette
 
     public double getProgress()
     {
-        return 1. * this.getCurrentFrame() / this.getTotalFrameCount();
+        int total = this.getTotalFrameCount();
+
+        // Guard against 0/0 (NaN) on an empty cassette
+        return total > 0 ? 1. * this.getCurrentFrame() / total : 0;
     }
 
     public void setProgress(double progress) throws IOException, InterruptedException

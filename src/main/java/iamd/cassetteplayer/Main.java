@@ -117,6 +117,24 @@ public class Main
     /**
      * Contributed by ro0tf1sh: connects the window, the transport and the deck.
      */
+    /** Contributed by ro0tf1sh: while a take runs, every transport key only ends the take. True if one was running. */
+    static private boolean endTake(MainWindow main)
+    {
+        if (!main.recorder.isRecording())
+            return false;
+
+        main.recorder.stop();
+        SwingUtilities.invokeLater(() -> main.deckPanel.popAllButtons());
+
+        return true;
+    }
+
+    /** Back from an editor: to the shelf if no cassette is in the deck, else to the deck. */
+    static private void leaveEditor(MainWindow main, CassettePlayerDataModel playerDataModel)
+    {
+        main.selectPanel(playerDataModel.getStatus() == Status.MENU ? CardPanel.LIBRARY : CardPanel.PLAYER);
+    }
+
     static public FileDrop.Listener wire(final MainWindow main, final CassetteLibraryDataModel libraryDataModel, final CassettePlayerDataModel playerDataModel)
     {
         final MechanicSounds sounds = main.mechanicSounds;
@@ -448,7 +466,10 @@ public class Main
                             {
                                 if (playerDataModel.getStatus() == Status.PLAY && !cassette.play())
                                 {
-                                    sounds.play(MechanicSounds.Sound.AUTO_STOP);
+                                    // Contributed by ro0tf1sh: stop the winding timer when the end of the tape is reached
+                rewinder.stop();
+
+                sounds.play(MechanicSounds.Sound.AUTO_STOP);
                                     main.deckPanel.playClick();
                                     playerDataModel.setStatus(Status.STOP);
                                     main.deckPanel.popAllButtons();
@@ -466,6 +487,9 @@ public class Main
                         ErrorMessage.showErrorMessage(e1);
                     }
                 }
+
+                // Contributed by ro0tf1sh: stop the winding timer when the end of the tape is reached
+                rewinder.stop();
 
                 sounds.play(MechanicSounds.Sound.AUTO_STOP);
 
@@ -511,13 +535,8 @@ public class Main
             @Override
             public void onButtonClicked(Status status)
             {
-                // Contributed by ro0tf1sh: while a take runs, every transport key only ends the take
-                if (main.recorder.isRecording())
-                {
-                    main.recorder.stop();
-                    SwingUtilities.invokeLater(() -> main.deckPanel.popAllButtons());
+                if (endTake(main))
                     return;
-                }
 
                 // Contributed by ro0tf1sh: any transport key ends track search; play resets auto-reverse cycle
                 searchTarget[0] = -1;
@@ -565,12 +584,8 @@ public class Main
             @Override
             public void onPauseClicked()
             {
-                if (main.recorder.isRecording())
-                {
-                    main.recorder.stop();
-                    SwingUtilities.invokeLater(() -> main.deckPanel.popAllButtons());
+                if (endTake(main))
                     return;
-                }
 
                 try
                 {
@@ -643,12 +658,8 @@ public class Main
             @Override
             public void onReverseClicked()
             {
-                if (main.recorder.isRecording())
-                {
-                    main.recorder.stop();
-                    SwingUtilities.invokeLater(() -> main.deckPanel.popAllButtons());
+                if (endTake(main))
                     return;
-                }
 
                 try
                 {
@@ -741,12 +752,19 @@ public class Main
             @Override
             public void onSettingsChanged()
             {
+                boolean levelled = Loudness.isEnabled();
+
                 sounds.setEnabled(main.deckSettings.isSounds());
                 main.deckPanel.setClickEnabled(main.deckSettings.isSounds());
                 Loudness.setEnabled(main.deckSettings.isLevelling());
                 main.recorder.setMicrophone(main.deckSettings.isMicrophone());
-                measureLoudness(libraryDataModel, libraryDataModel.getCurrentCassette());
-                measureLoudness(libraryDataModel, null);
+
+                // Contributed by ro0tf1sh: only scan the library when levelling was just switched on
+                if (Loudness.isEnabled() && !levelled)
+                {
+                    measureLoudness(libraryDataModel, libraryDataModel.getCurrentCassette());
+                    measureLoudness(libraryDataModel, null);
+                }
             }
 
             @Override
@@ -824,7 +842,12 @@ public class Main
         // Contributed by ro0tf1sh: media keys and media applet of the desktop (MPRIS on Linux)
         main.mediaKeys = new MediaKeys(word -> onMediaKey(main, libraryDataModel, playerDataModel, word));
 
-        Timer mediaTimer = new Timer(400, e -> main.mediaKeys.update(getMediaState(main, libraryDataModel, playerDataModel)));
+        Timer mediaTimer = new Timer(400, e ->
+        {
+            // Contributed by ro0tf1sh: skip building media state when no MPRIS desktop is listening
+            if (main.mediaKeys.isActive())
+                main.mediaKeys.update(getMediaState(main, libraryDataModel, playerDataModel));
+        });
 
         mediaTimer.setRepeats(true);
         mediaTimer.start();
@@ -834,10 +857,7 @@ public class Main
             @Override
             public void onLeave()
             {
-                if (playerDataModel.getStatus() == Status.MENU)
-                    main.selectPanel(CardPanel.LIBRARY);
-                else
-                    main.selectPanel(CardPanel.PLAYER);
+                leaveEditor(main, playerDataModel);
             }
         });
 
@@ -846,10 +866,7 @@ public class Main
             @Override
             public void onLeave()
             {
-                if (playerDataModel.getStatus() == Status.MENU)
-                    main.selectPanel(CardPanel.LIBRARY);
-                else
-                    main.selectPanel(CardPanel.PLAYER);
+                leaveEditor(main, playerDataModel);
             }
         });
 

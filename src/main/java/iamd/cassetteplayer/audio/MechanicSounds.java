@@ -4,9 +4,6 @@ import java.util.EnumMap;
 import java.util.Random;
 
 import javax.sound.sampled.AudioFormat;
-import javax.sound.sampled.AudioSystem;
-import javax.sound.sampled.Clip;
-import javax.sound.sampled.FloatControl;
 
 /**
  * Originally contributed by ro0tf1sh (https://github.com/ro0tf1sh/cassette-retro-player).
@@ -54,7 +51,8 @@ final public class MechanicSounds
         }
     }
 
-    final private EnumMap<Sound, Clip> clips = new EnumMap<>(Sound.class);
+    /** Empty with -Dcassette.silent=true. A line to the sound card is only open while a noise sounds. */
+    final private EnumMap<Sound, NoiseClip> clips = new EnumMap<>(Sound.class);
 
     private boolean enabled = true;
     private boolean winding = false;
@@ -68,22 +66,7 @@ final public class MechanicSounds
             return;
 
         for (Sound sound : Sound.values())
-        {
-            try
-            {
-                byte[] pcm = toPcm(render(sound));
-                Clip clip = AudioSystem.getClip();
-
-                clip.open(new AudioFormat(RATE, 16, 1, true, false), pcm, 0, pcm.length);
-
-                this.clips.put(sound, clip);
-            }
-            catch (Exception e)
-            {
-                // No sound card, no free line: the deck simply stays silent
-                System.err.println("Mechanic sound " + sound + " not available: " + e);
-            }
-        }
+            this.clips.put(sound, new NoiseClip(sound.name(), new AudioFormat(RATE, 16, 1, true, false), toPcm(render(sound))));
     }
 
     /** Samples of a sound, -1..1. Public so a test can look at them. */
@@ -263,32 +246,17 @@ final public class MechanicSounds
         this.masterGainPercentage = percentage;
     }
 
-    private void applyGain(Clip clip)
-    {
-        if (this.masterGainPercentage >= 0 && clip.isControlSupported(FloatControl.Type.MASTER_GAIN))
-        {
-            FloatControl gain = (FloatControl) clip.getControl(FloatControl.Type.MASTER_GAIN);
-
-            gain.setValue(gain.getMinimum() + (gain.getMaximum() - gain.getMinimum()) * this.masterGainPercentage / 100);
-        }
-    }
-
     public void play(Sound sound)
     {
-        Clip clip = this.clips.get(sound);
-
         if (!this.enabled || sound == Sound.WIND)
             return;
 
         this.playCount.merge(sound, 1, Integer::sum);
 
-        if (clip == null)
-            return;
+        NoiseClip clip = this.clips.get(sound);
 
-        clip.stop();
-        clip.setFramePosition(0);
-        this.applyGain(clip);
-        clip.start();
+        if (clip != null)
+            clip.play(this.masterGainPercentage);
     }
 
     /** How often a noise was asked for while the noises were switched on. */
@@ -312,20 +280,14 @@ final public class MechanicSounds
 
         this.winding = winding;
 
-        Clip clip = this.clips.get(Sound.WIND);
+        NoiseClip clip = this.clips.get(Sound.WIND);
 
         if (clip == null)
             return;
 
         if (winding)
-        {
-            clip.setFramePosition(0);
-            this.applyGain(clip);
-            clip.loop(Clip.LOOP_CONTINUOUSLY);
-        }
+            clip.loop(this.masterGainPercentage);
         else
-        {
             clip.stop();
-        }
     }
 }
