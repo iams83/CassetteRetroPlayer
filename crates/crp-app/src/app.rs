@@ -66,6 +66,9 @@ pub struct CassetteRetroApp {
     rotation: f32,
     last_frame_time: Instant,
     flip_anim: Option<FlipAnim>,
+    player_orbit_yaw: f32,
+    player_orbit_pitch: f32,
+    player_orbit_returning: bool,
 
     audio: AudioEngine,
     loudness: LoudnessManager,
@@ -150,6 +153,9 @@ impl CassetteRetroApp {
             rotation: 0.0,
             last_frame_time: Instant::now(),
             flip_anim: None,
+            player_orbit_yaw: 0.0,
+            player_orbit_pitch: 0.0,
+            player_orbit_returning: false,
             audio,
             loudness,
             recorder: AudioRecorder::new(opts.record_max_minutes),
@@ -184,6 +190,9 @@ impl CassetteRetroApp {
         }
         self.stop_transport(false);
         self.flip_anim = None;
+        self.player_orbit_yaw = 0.0;
+        self.player_orbit_pitch = 0.0;
+        self.player_orbit_returning = false;
         self.paused = false;
         self.audio.send(AudioCommand::SetPaused(false));
         self.library.current_index = Some(index);
@@ -351,6 +360,7 @@ impl CassetteRetroApp {
         self.status = TransportStatus::Stop;
         self.paused = false;
         self.audio.send(AudioCommand::SetPaused(false));
+        self.player_orbit_returning = true;
         self.flip_anim = Some(FlipAnim {
             outgoing_side: outgoing,
             started_at: Instant::now(),
@@ -657,6 +667,9 @@ impl CassetteRetroApp {
                     TransportStatus::Play | TransportStatus::Rwnd | TransportStatus::Ffwd
                 ) || self.paused;
                 self.flip_anim = None;
+                self.player_orbit_yaw = 0.0;
+                self.player_orbit_pitch = 0.0;
+                self.player_orbit_returning = false;
                 self.stop_transport(was_active);
                 self.paused = false;
                 self.audio.send(AudioCommand::SetPaused(false));
@@ -905,6 +918,20 @@ impl CassetteRetroApp {
                 }
             }
             needs_repaint = true;
+        }
+
+        // 6b. Smoothly glide player 3D orbit camera back to resting orientation after click
+        if self.player_orbit_returning {
+            let follow = 1.0 - (-dt / 0.10).exp();
+            self.player_orbit_yaw += (0.0 - self.player_orbit_yaw) * follow;
+            self.player_orbit_pitch += (0.0 - self.player_orbit_pitch) * follow;
+            if self.player_orbit_yaw.abs() < 0.0015 && self.player_orbit_pitch.abs() < 0.0015 {
+                self.player_orbit_yaw = 0.0;
+                self.player_orbit_pitch = 0.0;
+                self.player_orbit_returning = false;
+            } else {
+                needs_repaint = true;
+            }
         }
 
         // 7. Tick VU meters
@@ -1166,7 +1193,23 @@ impl eframe::App for CassetteRetroApp {
                         }
 
                         let avail = ui.available_size();
-                        let (rect, resp) = ui.allocate_exact_size(avail, Sense::click());
+                        let (rect, resp) = ui.allocate_exact_size(avail, Sense::click_and_drag());
+
+                        // Interactive subtle 3D orbit while dragging sideways; click smoothly returns to rest
+                        if resp.dragged_by(egui::PointerButton::Primary) {
+                            let delta = resp.drag_delta();
+                            self.player_orbit_returning = false;
+                            self.player_orbit_yaw =
+                                (self.player_orbit_yaw + delta.x * 0.0065).clamp(-0.62, 0.62);
+                            self.player_orbit_pitch =
+                                (self.player_orbit_pitch + delta.y * 0.0035).clamp(-0.22, 0.22);
+                            ctx.request_repaint();
+                        } else if resp.clicked()
+                            && (self.player_orbit_yaw.abs() > 0.001 || self.player_orbit_pitch.abs() > 0.001)
+                        {
+                            self.player_orbit_returning = true;
+                            ctx.request_repaint();
+                        }
 
                         // Backlit tape deck well background
                         ui.painter().rect_filled(
@@ -1181,8 +1224,8 @@ impl eframe::App for CassetteRetroApp {
                             egui::StrokeKind::Inside,
                         );
 
-                        // Compute yaw (resting or 180° cubic ease-in-out flip)
-                        let yaw = if let Some(ref flip) = self.flip_anim {
+                        // Compute yaw (resting or 180° cubic ease-in-out flip) + live orbit offset
+                        let base_yaw = if let Some(ref flip) = self.flip_anim {
                             let t = (flip.started_at.elapsed().as_secs_f32() / FLIP_DURATION_SECS).clamp(0.0, 1.0);
                             let ease = if t < 0.5 {
                                 4.0 * t * t * t
@@ -1196,6 +1239,8 @@ impl eframe::App for CassetteRetroApp {
                         } else {
                             PI
                         };
+                        let yaw = base_yaw + self.player_orbit_yaw;
+                        let pitch = self.player_orbit_pitch;
 
                         let spool_angle = if cassette.current_side == Side::A {
                             self.rotation
@@ -1216,7 +1261,7 @@ impl eframe::App for CassetteRetroApp {
                                 w,
                                 h,
                                 yaw,
-                                0.0,
+                                pitch,
                                 spool_angle,
                             );
                             // Contact shadow cleanly clipped inside deck well
