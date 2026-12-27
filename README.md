@@ -11,5 +11,5 @@ This branch (`main_rust`) starts a clean-slate Rust rewrite of **Cassette Retro 
 ## License & Credits
 
 - Licensed under the **Apache License, Version 2.0**. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
-- Original Java application, cassette designs, and artwork: **Ismael Aguilera** (`iams83`).
+- Original idea, first version, cassette designs, and artwork: **Ismael Aguilera** (`iams83`) — https://sourceforge.net/projects/cassette-retro-player/.
 - Tape deck panel, VU meters, loudness levelling, cassette case view, search, relocator, mechanic sounds, and enhancements: **ro0tf1sh** (`cassette-retro-player`).

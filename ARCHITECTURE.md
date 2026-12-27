@@ -2,6 +2,8 @@
 
 Este documento define la arquitectura técnica de la reescritura nativa en **Rust** de **Cassette Retro Player** (rama `main_rust`), partiendo de un historial limpio y manteniendo compatibilidad funcional y de datos con la versión Java (`main_java`).
 
+> **Origen del proyecto:** la idea original y la primera versión de Cassette Retro Player fueron escritas por **Ismael Aguilera** (https://sourceforge.net/projects/cassette-retro-player/).
+
 ---
 
 ## 1. Objetivos y metas de rendimiento
