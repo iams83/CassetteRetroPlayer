@@ -45,9 +45,7 @@ import iamd.cassetteplayer.model.TrackSearch;
 import iamd.cassetteplayer.serialize.CassetteLibrarySerialization;
 import iamd.cassetteplayer.ui.CassetteContentEditorWidget;
 import iamd.cassetteplayer.ui.CassetteDesignEditorWidget;
-import iamd.cassetteplayer.ui.CassettePlayerButtonWidget;
 import iamd.cassetteplayer.ui.CassettePlayerWidget;
-import iamd.cassetteplayer.ui.CustomJToggleButton;
 import iamd.cassetteplayer.ui.DeckPanel;
 import iamd.cassetteplayer.ui.MainWindow;
 import iamd.cassetteplayer.ui.MainWindow.CardPanel;
@@ -125,7 +123,7 @@ public class Main
 
         // Contributed by ro0tf1sh: noises of the mechanism, track search and auto reverse
         sounds.setEnabled(main.deckSettings.isSounds());
-        main.playerButtonWidget.setClickEnabled(main.deckSettings.isSounds());
+        main.deckPanel.setClickEnabled(main.deckSettings.isSounds());
         Loudness.setEnabled(main.deckSettings.isLevelling());
         main.recorder.setMicrophone(main.deckSettings.isMicrophone());
 
@@ -156,7 +154,7 @@ public class Main
 
                     if (currentCassette != null)
                     {
-                        main.playerButtonWidget.playClick();
+                        main.deckPanel.playClick();
                         currentCassette.stop();
                     }
 
@@ -324,13 +322,6 @@ public class Main
 
                     main.playerWidget.setCassete(cassette);
 
-                    if (!playerDataModel.setMasterGain(main.playerWidget.masterGainWidget.slider.getValue()))
-                    {
-                        main.playerWidget.masterGainWidget.slider.setValue(100);
-
-                        main.masterVolumeError.setVisible(true);
-                    }
-
                     main.selectPanel(CardPanel.PLAYER);
                 }
             }
@@ -357,7 +348,7 @@ public class Main
                             if (!currentCassette.ffwd())
                             {
                                 if (i != 0)
-                                    main.playerButtonWidget.playClick();
+                                    main.deckPanel.playClick();
                                 break;
                             }
 
@@ -378,13 +369,13 @@ public class Main
                             if (!currentCassette.rwnd())
                             {
                                 if (i != 0)
-                                    main.playerButtonWidget.playClick();
+                                    main.deckPanel.playClick();
                                 break;
                             }
 
                             if (memory && main.deckPanel.getCounterUnwrapped() <= 0)
                             {
-                                main.playerButtonWidget.doClick(Status.STOP);
+                                main.deckPanel.doClick(Status.STOP);
                                 break;
                             }
 
@@ -405,7 +396,7 @@ public class Main
                     {
                         searchTarget[0] = -1;
 
-                        main.playerButtonWidget.doClick(Status.PLAY);
+                        main.deckPanel.doClick(Status.PLAY);
                     }
                 }
                 catch (JavaLayerException | IOException | InterruptedException e1)
@@ -458,9 +449,9 @@ public class Main
                                 if (playerDataModel.getStatus() == Status.PLAY && !cassette.play())
                                 {
                                     sounds.play(MechanicSounds.Sound.AUTO_STOP);
-                                    main.playerButtonWidget.playClick();
+                                    main.deckPanel.playClick();
                                     playerDataModel.setStatus(Status.STOP);
-                                    main.playerButtonWidget.popAllButtons();
+                                    main.deckPanel.popAllButtons();
                                 }
                             }
                             catch (IOException | JavaLayerException e1)
@@ -478,11 +469,11 @@ public class Main
 
                 sounds.play(MechanicSounds.Sound.AUTO_STOP);
 
-                main.playerButtonWidget.playClick();
+                main.deckPanel.playClick();
 
                 playerDataModel.setStatus(Status.STOP);
 
-                main.playerButtonWidget.popAllButtons();
+                main.deckPanel.popAllButtons();
             }
 
             @Override
@@ -512,21 +503,10 @@ public class Main
             }
         });
 
-        main.playerWidget.masterGainWidget.slider.addChangeListener(new ChangeListener()
-        {
-            @Override
-            public void stateChanged(ChangeEvent e)
-            {
-                if (!playerDataModel.setMasterGain(main.playerWidget.masterGainWidget.slider.getValue()))
-                {
-                    main.playerWidget.masterGainWidget.slider.setValue(100);
+        main.deckPanel.setOnVolumeUnavailable(() -> main.masterVolumeError.setVisible(true));
+        sounds.setMasterGain(playerDataModel.getMasterGain());
 
-                    main.masterVolumeError.setVisible(true);
-                }
-            }
-        });
-
-        main.playerButtonWidget.addListener(new CassettePlayerButtonWidget.Listener()
+        main.deckPanel.addTransportListener(new DeckPanel.TransportListener()
         {
             @Override
             public void onButtonClicked(Status status)
@@ -535,7 +515,7 @@ public class Main
                 if (main.recorder.isRecording())
                 {
                     main.recorder.stop();
-                    SwingUtilities.invokeLater(() -> main.playerButtonWidget.popAllButtons());
+                    SwingUtilities.invokeLater(() -> main.deckPanel.popAllButtons());
                     return;
                 }
 
@@ -547,7 +527,7 @@ public class Main
 
                 try
                 {
-                    if (!main.playerButtonWidget.isPaused())
+                    if (!main.deckPanel.isPaused())
                     {
                         Cassette currentCassette = libraryDataModel.getCurrentCassette();
 
@@ -571,7 +551,7 @@ public class Main
                             @Override
                             public void run()
                             {
-                                main.playerButtonWidget.popAllButtons();
+                                main.deckPanel.popAllButtons();
                             }
                         });
                     }
@@ -588,7 +568,7 @@ public class Main
                 if (main.recorder.isRecording())
                 {
                     main.recorder.stop();
-                    SwingUtilities.invokeLater(() -> main.playerButtonWidget.popAllButtons());
+                    SwingUtilities.invokeLater(() -> main.deckPanel.popAllButtons());
                     return;
                 }
 
@@ -600,12 +580,12 @@ public class Main
 
                     if (playerDataModel.getStatus() == Status.STOP)
                     {
-                        JToggleButton button = main.playerButtonWidget.getPressedButton();
+                        Status pressed = main.deckPanel.getPressedStatus();
 
-                        main.playerButtonWidget.popAllButtons();
+                        main.deckPanel.popAllButtons();
 
-                        if (button != null)
-                            button.doClick();
+                        if (pressed != null)
+                            main.deckPanel.doClick(pressed);
                     }
                     else
                     {
@@ -646,7 +626,7 @@ public class Main
                         @Override
                         public void run()
                         {
-                            main.playerButtonWidget.popAllButtons();
+                            main.deckPanel.popAllButtons();
                         }
                     });
 
@@ -666,7 +646,7 @@ public class Main
                 if (main.recorder.isRecording())
                 {
                     main.recorder.stop();
-                    SwingUtilities.invokeLater(() -> main.playerButtonWidget.popAllButtons());
+                    SwingUtilities.invokeLater(() -> main.deckPanel.popAllButtons());
                     return;
                 }
 
@@ -685,7 +665,7 @@ public class Main
                         @Override
                         public void run()
                         {
-                            main.playerButtonWidget.popAllButtons();
+                            main.deckPanel.popAllButtons();
                         }
                     });
 
@@ -743,16 +723,16 @@ public class Main
                     target = secondsIntoTrack > 3 || index == 0 ? start : side.getTrackStartFrame(index - 1);
                 }
 
-                if (main.playerButtonWidget.isPaused())
-                    main.playerButtonWidget.togglePause();
+                if (main.deckPanel.isPaused())
+                    main.deckPanel.togglePause();
 
                 if (target == frame)
                 {
-                    main.playerButtonWidget.doClick(Status.PLAY);
+                    main.deckPanel.doClick(Status.PLAY);
                     return;
                 }
 
-                main.playerButtonWidget.doClick(target > frame ? Status.FFWD : Status.RWND);
+                main.deckPanel.doClick(target > frame ? Status.FFWD : Status.RWND);
 
                 // After the click: every transport key clears the target
                 searchTarget[0] = target;
@@ -762,7 +742,7 @@ public class Main
             public void onSettingsChanged()
             {
                 sounds.setEnabled(main.deckSettings.isSounds());
-                main.playerButtonWidget.setClickEnabled(main.deckSettings.isSounds());
+                main.deckPanel.setClickEnabled(main.deckSettings.isSounds());
                 Loudness.setEnabled(main.deckSettings.isLevelling());
                 main.recorder.setMicrophone(main.deckSettings.isMicrophone());
                 measureLoudness(libraryDataModel, libraryDataModel.getCurrentCassette());
@@ -772,7 +752,7 @@ public class Main
             @Override
             public void onKeyPressed()
             {
-                main.playerButtonWidget.playClick();
+                main.deckPanel.playClick();
             }
 
             @Override
@@ -807,7 +787,7 @@ public class Main
                     playerDataModel.setStatus(Status.STOP);
                     cassette.stop();
                     rewinder.stop();
-                    main.playerButtonWidget.popAllButtons();
+                    main.deckPanel.popAllButtons();
 
                     final Cassette.Side side = cassette.getCurrentSide();
                     String name = cassette.getCassetteSide(Cassette.Side.A).getHeaderLine();
@@ -933,8 +913,8 @@ public class Main
         {
             if (main.getSelectedPanel() == CardPanel.PLAYER && libraryDataModel.getCurrentCassette() != null)
             {
-                if (main.playerButtonWidget.isPaused())
-                    main.playerButtonWidget.togglePause();
+                if (main.deckPanel.isPaused())
+                    main.deckPanel.togglePause();
 
                 libraryDataModel.getCurrentCassette().stop();
             }
@@ -944,7 +924,7 @@ public class Main
             hit.cassette.setCurrentSide(hit.side);
             hit.cassette.setCurrentFrame(hit.cassette.getCassetteSide(hit.side).getTrackStartFrame(hit.trackIndex));
 
-            main.playerButtonWidget.doClick(Status.PLAY);
+            main.deckPanel.doClick(Status.PLAY);
 
             return true;
         }
@@ -1020,7 +1000,7 @@ public class Main
         int index = side.getCurrentTrackIndex();
 
         state.loaded = true;
-        state.status = status == Status.PLAY && !main.playerButtonWidget.isPaused() ? "Playing" : "Paused";
+        state.status = status == Status.PLAY && !main.deckPanel.isPaused() ? "Playing" : "Paused";
         state.album = TrackSearch.getName(cassette) + " (" + side.getSide().name() + ")";
         state.loop = main.deckSettings.getAutoReverse() == DeckSettings.AutoReverse.LOOP ? "Playlist" : "None";
 
@@ -1064,7 +1044,7 @@ public class Main
         if (main.getSelectedPanel() != CardPanel.PLAYER || libraryDataModel.getCurrentCassette() == null || main.recorder.isRecording())
             return;
 
-        boolean playing = playerDataModel.getStatus() == Status.PLAY && !main.playerButtonWidget.isPaused();
+        boolean playing = playerDataModel.getStatus() == Status.PLAY && !main.deckPanel.isPaused();
 
         if (word.equals("next") || word.equals("previous"))
         {
@@ -1072,17 +1052,17 @@ public class Main
         }
         else if (word.equals("stop") || (playing && (word.equals("pause") || word.equals("playpause"))))
         {
-            main.playerButtonWidget.doClick(Status.STOP);
+            main.deckPanel.doClick(Status.STOP);
 
-            if (main.playerButtonWidget.isPaused())
-                main.playerButtonWidget.togglePause();
+            if (main.deckPanel.isPaused())
+                main.deckPanel.togglePause();
         }
         else if (!playing && (word.equals("play") || word.equals("playpause")))
         {
-            main.playerButtonWidget.doClick(Status.PLAY);
+            main.deckPanel.doClick(Status.PLAY);
 
-            if (main.playerButtonWidget.isPaused())
-                main.playerButtonWidget.togglePause();
+            if (main.deckPanel.isPaused())
+                main.deckPanel.togglePause();
         }
     }
 
@@ -1149,39 +1129,39 @@ public class Main
                 {
                     if (e.getKeyCode() == KeyEvent.VK_ESCAPE)
                     {
-                        if (main.playerButtonWidget.isButtonPressed(Status.PLAY))
-                            main.playerButtonWidget.doClick(Status.STOP);
+                        if (main.deckPanel.isButtonPressed(Status.PLAY))
+                            main.deckPanel.doClick(Status.STOP);
                         else
-                            main.playerButtonWidget.eject();
+                            main.deckPanel.eject();
                     }
                     if (e.getKeyCode() == KeyEvent.VK_BACK_SPACE)
                     {
-                        if (!main.playerButtonWidget.isButtonPressed(Status.PLAY))
-                            main.playerButtonWidget.eject();
+                        if (!main.deckPanel.isButtonPressed(Status.PLAY))
+                            main.deckPanel.eject();
                     }
                     if (e.getKeyCode() == KeyEvent.VK_SPACE)
                     {
-                        if (main.playerButtonWidget.isButtonPressed(Status.PLAY))
-                            main.playerButtonWidget.doClick(Status.STOP);
+                        if (main.deckPanel.isButtonPressed(Status.PLAY))
+                            main.deckPanel.doClick(Status.STOP);
                         else
-                            main.playerButtonWidget.doClick(Status.PLAY);
+                            main.deckPanel.doClick(Status.PLAY);
 
-                        if (main.playerButtonWidget.isPaused())
-                            main.playerButtonWidget.togglePause();
+                        if (main.deckPanel.isPaused())
+                            main.deckPanel.togglePause();
                     }
                     else if (e.getKeyCode() == KeyEvent.VK_LEFT)
                     {
-                        main.playerButtonWidget.doClick(Status.RWND);
+                        main.deckPanel.doClick(Status.RWND);
 
-                        if (main.playerButtonWidget.isPaused())
-                            main.playerButtonWidget.togglePause();
+                        if (main.deckPanel.isPaused())
+                            main.deckPanel.togglePause();
                     }
                     else if (e.getKeyCode() == KeyEvent.VK_RIGHT)
                     {
-                        main.playerButtonWidget.doClick(Status.FFWD);
+                        main.deckPanel.doClick(Status.FFWD);
 
-                        if (main.playerButtonWidget.isPaused())
-                            main.playerButtonWidget.togglePause();
+                        if (main.deckPanel.isPaused())
+                            main.deckPanel.togglePause();
                     }
                     else if (e.getKeyCode() == KeyEvent.VK_PAGE_DOWN || e.getKeyCode() == KeyEvent.VK_PAGE_UP)
                     {
@@ -1243,8 +1223,6 @@ public class Main
             }
         }
 
-        frame.setMinimumSize(new Dimension(
-                7 * CustomJToggleButton.BUTTON_IMAGE.getWidth(),
-                7 * CustomJToggleButton.BUTTON_IMAGE.getHeight()));
+        frame.setMinimumSize(new Dimension(560, 520));
     }
 }

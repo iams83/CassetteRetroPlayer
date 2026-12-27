@@ -80,7 +80,12 @@ public class CassettePlayerWidget extends GraphicsPanel
     
     final private CassettePlayerDataModel cassettePlayerDataModel;
 
-    final public CassettePlayerSliderWidget masterGainWidget;
+    private java.util.function.IntConsumer volumeWheelHandler = null;
+
+    public void setVolumeWheelHandler(java.util.function.IntConsumer handler)
+    {
+        this.volumeWheelHandler = handler;
+    }
     
     public CassettePlayerWidget(CassetteLibraryDataModel libraryDataModel, CassettePlayerDataModel cassettePlayerDataModel) throws IOException
     {
@@ -91,39 +96,20 @@ public class CassettePlayerWidget extends GraphicsPanel
         this.libraryDataModel = libraryDataModel;
         
         this.cassettePlayerDataModel = cassettePlayerDataModel;
-
-        BufferedImage volumeIcon = ImageIO.read(Main.class.getResourceAsStream("buttons/volume.png"));
-        
-        this.masterGainWidget = new CassettePlayerSliderWidget(volumeIcon);
-        
-        this.add(this.masterGainWidget, BorderLayout.NORTH);
-        
-        this.masterGainWidget.setVisible(false);
         
         this.addMouseWheelListener(new MouseWheelListener()
         {
-            Timer timer = new Timer(3000, new ActionListener()
-            {
-                @Override
-                public void actionPerformed(ActionEvent e)
-                {
-                    masterGainWidget.setVisible(false);
-                }
-            });
-            
-            {
-                timer.setRepeats(false);
-            }
-            
             @Override
             public void mouseWheelMoved(MouseWheelEvent e)
             {
-                masterGainWidget.setVisible(true);
-                
-                masterGainWidget.slider.setValue(
-                		masterGainWidget.slider.getValue() - (int) (2 * e.getPreciseWheelRotation()));
-                
-                timer.restart();
+                double rot = e.getPreciseWheelRotation();
+                if (rot == 0)
+                    return;
+                int step = (int) Math.round(-3.0 * rot);
+                if (step == 0)
+                    step = rot < 0 ? 1 : -1;
+                if (volumeWheelHandler != null)
+                    volumeWheelHandler.accept(step);
             }
         });
         
@@ -393,8 +379,5 @@ public class CassettePlayerWidget extends GraphicsPanel
 
         if (this.caseShown)
             CassetteCasePainter.paint(g2, size, currentCassette);
-        
-        if (this.masterGainWidget.isVisible())
-            this.masterGainWidget.paint(g2);
     }
 }

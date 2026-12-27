@@ -8,6 +8,7 @@ import java.awt.FontMetrics;
 import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.LinearGradientPaint;
 import java.awt.RenderingHints;
 import java.awt.Shape;
 import java.awt.event.ActionEvent;
@@ -19,8 +20,12 @@ import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
+import java.io.BufferedInputStream;
 import java.util.ArrayList;
 
+import javax.sound.sampled.AudioSystem;
+import javax.sound.sampled.Clip;
+import javax.sound.sampled.FloatControl;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
@@ -28,11 +33,15 @@ import javax.swing.ToolTipManager;
 
 import iamd.cassetteplayer.Cassette;
 import iamd.cassetteplayer.CassetteSide;
+import iamd.cassetteplayer.Main;
+import iamd.cassetteplayer.Texts;
 import iamd.cassetteplayer.audio.LevelMeter;
+import iamd.cassetteplayer.audio.MechanicSounds;
 import iamd.cassetteplayer.audio.TapeMachine;
 import iamd.cassetteplayer.audio.MP3FilePlayerWrapper;
 import iamd.cassetteplayer.model.CassetteLibraryDataModel;
 import iamd.cassetteplayer.model.CassettePlayerDataModel;
+import iamd.cassetteplayer.model.CassettePlayerDataModel.Status;
 import iamd.cassetteplayer.model.DeckSettings;
 
 /**
@@ -66,8 +75,31 @@ public class DeckPanel extends JComponent
         default public void onFindKey() { }
     }
 
-    static final public int REF_WIDTH = 960, REF_HEIGHT = 132;
+    public interface TransportListener
+    {
+        public void onButtonClicked(Status requestedStatus);
+
+        public void onReverseClicked();
+
+        public void onEjectClicked();
+
+        public void onPauseClicked();
+    }
+
+    private enum TransportKey
+    {
+        EJECT, STOP, RWND, PLAY, FFWD, PAUSE, REVERSE
+    }
+
+    static final public int REF_WIDTH = 1034, REF_HEIGHT = 196;
     static final private double MIN_SCALE = 0.45, MAX_SCALE = 1.35;
+
+    // Physical vertical volume fader geometry (right side of upper deck bay)
+    static final private double VOL_X = 958, VOL_Y = 8, VOL_W = 60, VOL_H = 116;
+    static final private double VOL_TRACK_TOP = 28, VOL_TRACK_BOT = 104;
+
+    // Integrated lower mechanical transport key bay
+    static final private double TRANS_X = 16, TRANS_Y = 136, TRANS_W = 1002, TRANS_H = 52;
 
     /** Level that puts the needle on 0 VU, in dB below full scale. Loud modern masters sit around here. */
     static final private double ZERO_VU_DB = -11;
@@ -96,7 +128,53 @@ public class DeckPanel extends JComponent
     }
 
     final private ArrayList<Listener> listeners = new ArrayList<Listener>();
+    final private ArrayList<TransportListener> transportListeners = new ArrayList<TransportListener>();
     final private ArrayList<Hit> hits = new ArrayList<Hit>();
+
+    // Mechanical transport button state & click sound
+    private Status latchedStatus = null;
+    private boolean paused = false;
+    private TransportKey pressedMomentaryKey = null;
+    private TransportKey hoveredTransportKey = null;
+    private boolean clickEnabled = true;
+    private int clickCount = 0;
+    private Clip clickClip = null;
+    {
+        try
+        {
+            if (Boolean.getBoolean("cassette.silent"))
+                throw new IllegalStateException("silent");
+
+            this.clickClip = AudioSystem.getClip();
+
+            try (javax.sound.sampled.AudioInputStream stream = AudioSystem.getAudioInputStream(
+                    new BufferedInputStream(Main.class.getResourceAsStream("buttons/button14.wav"))))
+            {
+                javax.sound.sampled.AudioFormat format = stream.getFormat();
+                byte[] pcm = stream.readAllBytes();
+                double factor = MechanicSounds.getVolumeFactor();
+
+                if (format.getEncoding() == javax.sound.sampled.AudioFormat.Encoding.PCM_SIGNED
+                        && format.getSampleSizeInBits() == 16 && !format.isBigEndian())
+                {
+                    for (int i = 0; i + 1 < pcm.length; i += 2)
+                    {
+                        int value = (int) Math.round((short) ((pcm[i] & 0xff) | (pcm[i + 1] << 8)) * factor);
+                        pcm[i] = (byte) value;
+                        pcm[i + 1] = (byte) (value >> 8);
+                    }
+                }
+
+                this.clickClip.open(format, pcm, 0, pcm.length);
+            }
+        }
+        catch (Exception exc)
+        {
+            this.clickClip = null;
+            if (!(exc instanceof IllegalStateException))
+                exc.printStackTrace(System.out);
+        }
+    }
 
     final protected CassetteLibraryDataModel libraryDataModel;
     final protected CassettePlayerDataModel playerDataModel;
@@ -123,7 +201,7 @@ public class DeckPanel extends JComponent
 
     private java.awt.Rectangle getFastRegion()
     {
-        return new java.awt.Rectangle(0, 0, (int) Math.floor(this.offsetX + FAST_WIDTH * this.scale), this.getHeight());
+        return new java.awt.Rectangle(0, 0, (int) Math.floor(this.offsetX + FAST_WIDTH * this.scale), (int) Math.ceil(131 * this.scale));
     }
 
     private boolean hasMoved()
@@ -142,6 +220,206 @@ public class DeckPanel extends JComponent
     private CassetteSide counterSide = null;
     private double counterZero = 0;
 
+    private boolean draggingVolume = false;
+    private Runnable onVolumeUnavailable = null;
+
+    public void setOnVolumeUnavailable(Runnable onVolumeUnavailable)
+    {
+        this.onVolumeUnavailable = onVolumeUnavailable;
+    }
+
+    /** Adjusts master volume by {@code delta} percent (used by mouse wheel on both DeckPanel and CassettePlayerWidget). */
+    public void adjustVolume(int delta)
+    {
+        if (delta == 0)
+            return;
+        int current = this.playerDataModel.getMasterGain();
+        if (current < 0)
+        {
+            if (this.onVolumeUnavailable != null)
+                this.onVolumeUnavailable.run();
+            return;
+        }
+        setVolume(current + delta);
+    }
+
+    /** Sets master volume to {@code value} (0..100) and repaints the physical fader immediately. */
+    public void setVolume(int value)
+    {
+        int clamped = Math.max(0, Math.min(100, value));
+        if (!this.playerDataModel.setMasterGain(clamped))
+        {
+            if (this.onVolumeUnavailable != null)
+                this.onVolumeUnavailable.run();
+        }
+        repaint();
+    }
+
+    private boolean isInVolumeFader(MouseEvent e)
+    {
+        double x = (e.getX() - this.offsetX) / this.scale;
+        double y = e.getY() / this.scale;
+        return x >= VOL_X && x <= VOL_X + VOL_W && y >= VOL_Y && y <= VOL_Y + VOL_H;
+    }
+
+    private Rectangle2D getTransportKeyRect(TransportKey key)
+    {
+        double pad = 4.0;
+        double gap = 5.0;
+        double innerX = TRANS_X + pad;
+        double innerY = TRANS_Y + pad;
+        double innerW = TRANS_W - 2 * pad;
+        double innerH = TRANS_H - 2 * pad;
+
+        // 7 physical keys; PLAY is subtly wider like a classic hi-fi deck
+        double[] weights = { 0.92, 0.95, 0.98, 1.30, 0.98, 0.95, 0.92 };
+        double totalWeight = 0;
+        for (double w : weights) totalWeight += w;
+        double availW = innerW - gap * (weights.length - 1);
+
+        double curX = innerX;
+        for (int i = 0; i < weights.length; i++)
+        {
+            double kw = availW * (weights[i] / totalWeight);
+            if (i == key.ordinal())
+                return new Rectangle2D.Double(curX, innerY, kw, innerH);
+            curX += kw + gap;
+        }
+        return new Rectangle2D.Double(innerX, innerY, 0, innerH);
+    }
+
+    private TransportKey findTransportKey(MouseEvent e)
+    {
+        double x = (e.getX() - this.offsetX) / this.scale;
+        double y = e.getY() / this.scale;
+        if (y < TRANS_Y || y > TRANS_Y + TRANS_H || x < TRANS_X || x > TRANS_X + TRANS_W)
+            return null;
+        for (TransportKey tk : TransportKey.values())
+        {
+            if (getTransportKeyRect(tk).contains(x, y))
+                return tk;
+        }
+        return null;
+    }
+
+    public void addTransportListener(TransportListener listener)
+    {
+        this.transportListeners.add(listener);
+    }
+
+    public void setClickEnabled(boolean clickEnabled)
+    {
+        this.clickEnabled = clickEnabled;
+    }
+
+    public int getClickCount()
+    {
+        return this.clickCount;
+    }
+
+    public void playClick()
+    {
+        if (!this.clickEnabled)
+            return;
+
+        this.clickCount++;
+
+        if (this.clickClip != null)
+        {
+            this.clickClip.setFramePosition(0);
+
+            if (this.clickClip.isControlSupported(FloatControl.Type.MASTER_GAIN) && this.playerDataModel.getMasterGain() >= 0)
+            {
+                FloatControl ctrl = (FloatControl) this.clickClip.getControl(FloatControl.Type.MASTER_GAIN);
+                float val = ctrl.getMinimum() + (ctrl.getMaximum() - ctrl.getMinimum()) * this.playerDataModel.getMasterGain() / 100f;
+                ctrl.setValue(val);
+            }
+
+            this.clickClip.start();
+        }
+    }
+
+    public void popAllButtons()
+    {
+        this.latchedStatus = null;
+        this.pressedMomentaryKey = null;
+        repaint();
+    }
+
+    public Status getPressedStatus()
+    {
+        return this.latchedStatus;
+    }
+
+    public boolean isButtonPressed(Status status)
+    {
+        return this.latchedStatus == status;
+    }
+
+    public boolean isPaused()
+    {
+        return this.paused;
+    }
+
+    public void togglePause()
+    {
+        this.paused = !this.paused;
+        playClick();
+        repaint();
+        for (TransportListener l : this.transportListeners)
+            l.onPauseClicked();
+    }
+
+    public void doClick(Status status)
+    {
+        if (status == null || status == Status.MENU)
+            return;
+
+        boolean changed = (status != this.playerDataModel.getStatus());
+        this.latchedStatus = (status == Status.STOP) ? null : status;
+        if (changed)
+            playClick();
+        repaint();
+        for (TransportListener l : this.transportListeners)
+            l.onButtonClicked(status);
+    }
+
+    public void eject()
+    {
+        playClick();
+        repaint();
+        for (TransportListener l : this.transportListeners)
+            l.onEjectClicked();
+    }
+
+    private void triggerTransportKey(TransportKey tk)
+    {
+        switch (tk)
+        {
+            case EJECT -> eject();
+            case STOP -> doClick(Status.STOP);
+            case RWND -> doClick(Status.RWND);
+            case PLAY -> doClick(Status.PLAY);
+            case FFWD -> doClick(Status.FFWD);
+            case PAUSE -> togglePause();
+            case REVERSE ->
+            {
+                playClick();
+                repaint();
+                for (TransportListener l : this.transportListeners)
+                    l.onReverseClicked();
+            }
+        }
+    }
+
+    private void updateVolumeFromMouseY(int mouseY)
+    {
+        double y = mouseY / this.scale;
+        double ratio = (VOL_TRACK_BOT - y) / (VOL_TRACK_BOT - VOL_TRACK_TOP);
+        int pct = (int) Math.round(Math.max(0.0, Math.min(1.0, ratio)) * 100.0);
+        setVolume(pct);
+    }
+
     public DeckPanel(CassetteLibraryDataModel libraryDataModel, CassettePlayerDataModel playerDataModel, DeckSettings settings, TapeMachine tapeMachine)
     {
         this.tapeMachine = tapeMachine;
@@ -149,18 +427,49 @@ public class DeckPanel extends JComponent
         this.playerDataModel = playerDataModel;
         this.settings = settings;
 
+        this.playerDataModel.addListener(new CassettePlayerDataModel.Listener()
+        {
+            @Override
+            public void onMasterGainChanged(int masterGainPercentage)
+            {
+                repaint();
+            }
+        });
+
         this.setFocusable(false);
         this.setOpaque(true);
 
         ToolTipManager.sharedInstance().registerComponent(this);
 
-        this.addMouseListener(new MouseAdapter()
+        MouseAdapter mouse = new MouseAdapter()
         {
             @Override
             public void mousePressed(MouseEvent e)
             {
                 if (!SwingUtilities.isLeftMouseButton(e))
                     return;
+
+                if (isInVolumeFader(e))
+                {
+                    draggingVolume = true;
+                    updateVolumeFromMouseY(e.getY());
+                    return;
+                }
+
+                TransportKey tk = findTransportKey(e);
+                if (tk != null)
+                {
+                    if (tk == TransportKey.EJECT || tk == TransportKey.STOP || tk == TransportKey.REVERSE)
+                    {
+                        pressedMomentaryKey = tk;
+                        repaint();
+                    }
+                    else
+                    {
+                        triggerTransportKey(tk);
+                    }
+                    return;
+                }
 
                 Hit hit = findHit(e);
 
@@ -173,6 +482,61 @@ public class DeckPanel extends JComponent
                     repaint();
                 }
             }
+
+            @Override
+            public void mouseDragged(MouseEvent e)
+            {
+                if (draggingVolume)
+                    updateVolumeFromMouseY(e.getY());
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent e)
+            {
+                draggingVolume = false;
+                if (pressedMomentaryKey != null)
+                {
+                    TransportKey releaseTarget = pressedMomentaryKey;
+                    pressedMomentaryKey = null;
+                    repaint();
+                    if (findTransportKey(e) == releaseTarget)
+                        triggerTransportKey(releaseTarget);
+                }
+            }
+
+            @Override
+            public void mouseMoved(MouseEvent e)
+            {
+                TransportKey tk = findTransportKey(e);
+                if (tk != hoveredTransportKey)
+                {
+                    hoveredTransportKey = tk;
+                    repaint();
+                }
+            }
+
+            @Override
+            public void mouseExited(MouseEvent e)
+            {
+                if (hoveredTransportKey != null)
+                {
+                    hoveredTransportKey = null;
+                    repaint();
+                }
+            }
+        };
+        this.addMouseListener(mouse);
+        this.addMouseMotionListener(mouse);
+
+        this.addMouseWheelListener(e ->
+        {
+            double rot = e.getPreciseWheelRotation();
+            if (rot == 0)
+                return;
+            int step = (int) Math.round(-3.0 * rot);
+            if (step == 0)
+                step = rot < 0 ? 1 : -1;
+            adjustVolume(step);
         });
 
         // 20 pictures a second: the needles are damped like real ones, more would not be seen
@@ -417,6 +781,8 @@ public class DeckPanel extends JComponent
             {
                 paintDisplay(g2, 540, 8, 404, 30);
                 paintSwitches(g2, 540, 44, 404);
+                paintVolumeFader(g2, VOL_X, VOL_Y, VOL_W, VOL_H);
+                paintTransportBar(g2);
             }
 
             long now = System.nanoTime();
@@ -796,6 +1162,350 @@ public class DeckPanel extends JComponent
 
         paintTapeMachine(g2, x, y + 44);
         paintRecord(g2, x + 330, y + 44);
+    }
+
+    /** Physical vintage hi-fi vertical volume fader on the right side of the deck panel. */
+    private void paintVolumeFader(Graphics2D g2, double x, double y, double width, double height)
+    {
+        int gain = this.playerDataModel.getMasterGain();
+        boolean available = gain >= 0;
+        int pct = available ? Math.max(0, Math.min(100, gain)) : 100;
+
+        // Recessed brushed-metal fader well
+        Shape housing = new RoundRectangle2D.Double(x, y, width, height, 6, 6);
+        g2.setPaint(new GradientPaint(0, (float) y, new Color(0x23252a), 0, (float) (y + height), new Color(0x16171a)));
+        g2.fill(housing);
+        g2.setStroke(new BasicStroke(1.1f));
+        g2.setColor(new Color(0, 0, 0, 175));
+        g2.draw(housing);
+        g2.setColor(new Color(255, 255, 255, 20));
+        g2.draw(new Line2D.Double(x + 4, y + height - 0.8, x + width - 4, y + height - 0.8));
+
+        // Top label "VOL"
+        g2.setFont(font(9, true));
+        g2.setColor(TEXT_DIM);
+        FontMetrics lblFm = g2.getFontMetrics();
+        g2.drawString("VOLUME", (float) (x + (width - lblFm.stringWidth("VOLUME")) / 2.0), (float) (y + 11));
+
+        double cx = x + width / 2.0 + 3.0;
+        double slotW = 6.0;
+        double trackH = VOL_TRACK_BOT - VOL_TRACK_TOP;
+        double thumbY = VOL_TRACK_BOT - trackH * (pct / 100.0);
+
+        // Classic hi-fi scale markings (0..10) on left & fine ticks on right
+        g2.setFont(font(7, true));
+        for (int i = 0; i <= 10; i++)
+        {
+            double ty = VOL_TRACK_BOT - trackH * (i / 10.0);
+            boolean major = (i == 0 || i == 5 || i == 10);
+            g2.setStroke(new BasicStroke(major ? 1.2f : 0.8f));
+            g2.setColor(i >= 8 ? new Color(0xd68c24) : new Color(0x6b6e76));
+            double tickLen = major ? 6.0 : 3.5;
+            g2.draw(new Line2D.Double(cx - 12 - tickLen, ty, cx - 12, ty));
+            g2.draw(new Line2D.Double(cx + 12, ty, cx + 12 + tickLen, ty));
+
+            if (major)
+            {
+                String num = String.valueOf(i);
+                FontMetrics nfm = g2.getFontMetrics();
+                g2.setColor(TEXT_DIM);
+                g2.drawString(num, (float) (x + 3.5 + (9 - nfm.stringWidth(num)) * 0.5), (float) (ty + 2.5));
+            }
+        }
+
+        // Deep recessed vertical fader slot
+        Shape slot = new RoundRectangle2D.Double(cx - slotW / 2.0, VOL_TRACK_TOP - 2, slotW, trackH + 4, 4, 4);
+        g2.setColor(new Color(0x0b0c0e));
+        g2.fill(slot);
+        g2.setStroke(new BasicStroke(1f));
+        g2.setColor(new Color(255, 255, 255, 22));
+        g2.draw(new Line2D.Double(cx + slotW / 2.0 + 0.5, VOL_TRACK_TOP, cx + slotW / 2.0 + 0.5, VOL_TRACK_BOT));
+
+        // Subtle glowing level fill inside slot below the knob
+        if (available && pct > 0)
+        {
+            double fillH = VOL_TRACK_BOT - thumbY;
+            if (fillH > 0.5)
+            {
+                g2.setPaint(new GradientPaint(0, (float) VOL_TRACK_TOP, AMBER, 0, (float) VOL_TRACK_BOT, new Color(0x4f8f58)));
+                g2.fill(new RoundRectangle2D.Double(cx - 1.8, thumbY, 3.6, fillH + 1, 2, 2));
+            }
+        }
+
+        // Sculpted 3D brushed-aluminum physical fader cap (knob)
+        double knobW = 26.0, knobH = 14.0;
+        double kx = cx - knobW / 2.0;
+        double ky = thumbY - knobH / 2.0;
+
+        // Cast shadow below knob
+        g2.setColor(new Color(0, 0, 0, 125));
+        g2.fill(new RoundRectangle2D.Double(kx + 1.2, ky + 2.4, knobW, knobH, 3.5, 3.5));
+
+        // Concave brushed metallic body (bright upper bevel -> darker center groove -> lower lip)
+        Shape knob = new RoundRectangle2D.Double(kx, ky, knobW, knobH, 3, 3);
+        g2.setPaint(new java.awt.LinearGradientPaint(
+                0f, (float) ky, 0f, (float) (ky + knobH),
+                new float[] { 0f, 0.22f, 0.50f, 0.78f, 1f },
+                available
+                        ? new Color[] { new Color(0x9ca0a8), new Color(0x636770), new Color(0x3a3d44), new Color(0x5d616a), new Color(0x282a30) }
+                        : new Color[] { new Color(0x56585e), new Color(0x414348), new Color(0x2e3034), new Color(0x3e4046), new Color(0x222428) }));
+        g2.fill(knob);
+
+        // Crisp metallic border + top specular edge
+        g2.setStroke(new BasicStroke(1.0f));
+        g2.setColor(new Color(0x111215));
+        g2.draw(knob);
+        g2.setColor(new Color(255, 255, 255, available ? 110 : 40));
+        g2.draw(new Line2D.Double(kx + 2, ky + 1.0, kx + knobW - 2, ky + 1.0));
+
+        // Center tactile indicator notch line across the knob
+        g2.setStroke(new BasicStroke(1.6f));
+        g2.setColor(!available ? TEXT_DIM : (pct == 0 ? RED : AMBER));
+        g2.draw(new Line2D.Double(kx + 3.5, thumbY, kx + knobW - 3.5, thumbY));
+
+        // Bottom numeric readout (percentage or MUTE)
+        String readout = !available ? "N/A" : (pct == 0 ? "MUTE" : pct + "%");
+        g2.setFont(new Font(Font.MONOSPACED, Font.BOLD, 10));
+        g2.setColor(!available ? TEXT_DIM : (pct == 0 ? RED : AMBER));
+        FontMetrics rfm = g2.getFontMetrics();
+        g2.drawString(readout, (float) (x + (width - rfm.stringWidth(readout)) / 2.0), (float) (y + height - 3));
+
+        // Register tooltip hit area (drag & mouse-wheel handled directly by DeckPanel listeners)
+        if (!this.partial)
+        {
+            String tip = available
+                    ? "Volume: drag the fader or scroll the mouse wheel"
+                    : "Error: master volume adjustment is not available.";
+            this.hits.add(new Hit(housing, tip, null));
+        }
+    }
+
+    /** Integrated lower row of 7 physical brushed-metal cassette deck transport keys. */
+    private void paintTransportBar(Graphics2D g2)
+    {
+        // Horizontal brushed-metal seam divider between instrumentation bay and transport keys
+        g2.setStroke(new BasicStroke(1.0f));
+        g2.setColor(new Color(0, 0, 0, 140));
+        g2.draw(new Line2D.Double(14, 130.5, REF_WIDTH - 14, 130.5));
+        g2.setColor(new Color(255, 255, 255, 22));
+        g2.draw(new Line2D.Double(14, 131.5, REF_WIDTH - 14, 131.5));
+
+        // Deep recessed dark metal bay housing the 7 piano keys
+        Shape bay = new RoundRectangle2D.Double(TRANS_X, TRANS_Y, TRANS_W, TRANS_H, 7, 7);
+        g2.setColor(new Color(0x0f1013));
+        g2.fill(bay);
+        g2.setStroke(new BasicStroke(1.2f));
+        g2.setColor(new Color(0, 0, 0, 210));
+        g2.draw(bay);
+        g2.setColor(new Color(255, 255, 255, 24));
+        g2.draw(new Line2D.Double(TRANS_X + 6, TRANS_Y + TRANS_H + 0.6, TRANS_X + TRANS_W - 6, TRANS_Y + TRANS_H + 0.6));
+
+        for (TransportKey tk : TransportKey.values())
+            paintTransportKey(g2, tk);
+    }
+
+    private void paintTransportKey(Graphics2D g2, TransportKey tk)
+    {
+        Rectangle2D r = getTransportKeyRect(tk);
+        double x = r.getX(), y = r.getY(), w = r.getWidth(), h = r.getHeight();
+
+        boolean latched = switch (tk)
+        {
+            case RWND -> this.latchedStatus == Status.RWND;
+            case PLAY -> this.latchedStatus == Status.PLAY;
+            case FFWD -> this.latchedStatus == Status.FFWD;
+            case PAUSE -> this.paused;
+            default -> false;
+        };
+        boolean pressed = latched || (this.pressedMomentaryKey == tk);
+        boolean hovered = (this.hoveredTransportKey == tk);
+
+        // Mechanical depression shift when pressed/latched
+        double sink = pressed ? 2.2 : 0.0;
+        double ky = y + sink;
+        double kh = h - (pressed ? 2.2 : 4.2);
+
+        // Raised front 3D bevel skirt underneath unpressed keys
+        if (!pressed)
+        {
+            Shape skirt = new RoundRectangle2D.Double(x, y + 3.5, w, h - 3.5, 5, 5);
+            g2.setPaint(new GradientPaint(0, (float) (y + h - 6), new Color(0x1e2026), 0, (float) (y + h), new Color(0x0c0d10)));
+            g2.fill(skirt);
+        }
+
+        // Main brushed-metal key face
+        Shape face = new RoundRectangle2D.Double(x, ky, w, kh, 5, 5);
+        if (pressed)
+        {
+            g2.setPaint(new LinearGradientPaint(
+                    0f, (float) ky, 0f, (float) (ky + kh),
+                    new float[] { 0f, 0.18f, 0.85f, 1f },
+                    new Color[] { new Color(0x1b1d22), new Color(0x282b31), new Color(0x212329), new Color(0x181a1f) }));
+        }
+        else if (hovered)
+        {
+            g2.setPaint(new LinearGradientPaint(
+                    0f, (float) ky, 0f, (float) (ky + kh),
+                    new float[] { 0f, 0.14f, 0.82f, 1f },
+                    new Color[] { new Color(0x5b5f6a), new Color(0x454851), new Color(0x33363d), new Color(0x27292f) }));
+        }
+        else
+        {
+            g2.setPaint(new LinearGradientPaint(
+                    0f, (float) ky, 0f, (float) (ky + kh),
+                    new float[] { 0f, 0.14f, 0.82f, 1f },
+                    new Color[] { new Color(0x4d5059), new Color(0x3b3e46), new Color(0x2c2e35), new Color(0x22242a) }));
+        }
+        g2.fill(face);
+
+        // Key border & specular top chamfer
+        g2.setStroke(new BasicStroke(1.1f));
+        g2.setColor(new Color(0x0d0e11));
+        g2.draw(face);
+        g2.setColor(new Color(255, 255, 255, pressed ? 16 : (hovered ? 64 : 44)));
+        g2.draw(new Line2D.Double(x + 3.5, ky + 1.1, x + w - 3.5, ky + 1.1));
+
+        // Top LED indicator bar for latched/active keys
+        Color ledColor = (tk == TransportKey.PLAY) ? GREEN : AMBER;
+        if (latched)
+        {
+            double ledW = Math.min(34.0, w * 0.34);
+            double ledX = x + (w - ledW) / 2.0;
+            double ledY = ky + 4.5;
+            g2.setColor(new Color(ledColor.getRed(), ledColor.getGreen(), ledColor.getBlue(), 55));
+            g2.fill(new RoundRectangle2D.Double(ledX - 3, ledY - 2, ledW + 6, 7, 4, 4));
+            g2.setColor(ledColor);
+            g2.fill(new RoundRectangle2D.Double(ledX, ledY, ledW, 2.8, 2, 2));
+        }
+        else if (tk == TransportKey.PLAY || tk == TransportKey.RWND || tk == TransportKey.FFWD || tk == TransportKey.PAUSE)
+        {
+            // Dark unlit LED lens slot for physical authenticity
+            double ledW = Math.min(34.0, w * 0.34);
+            double ledX = x + (w - ledW) / 2.0;
+            double ledY = ky + 4.5;
+            g2.setColor(new Color(0x16181c));
+            g2.fill(new RoundRectangle2D.Double(ledX, ledY, ledW, 2.6, 2, 2));
+        }
+
+        // Crisp vector transport glyph + label
+        Color glyphColor = latched ? ledColor : (pressed ? Color.WHITE : (hovered ? new Color(0xf0f2f5) : new Color(0xd0d4dc)));
+        double cx = x + w / 2.0;
+        double iconCy = ky + kh * 0.44 + (latched ? 1.5 : 0.5);
+        paintTransportGlyph(g2, tk, cx, iconCy, glyphColor);
+
+        String caption = switch (tk)
+        {
+            case EJECT -> "EJECT";
+            case STOP -> "STOP";
+            case RWND -> "REW";
+            case PLAY -> "PLAY";
+            case FFWD -> "FFWD";
+            case PAUSE -> "PAUSE";
+            case REVERSE -> "REVERSE";
+        };
+        g2.setFont(font(8, true));
+        FontMetrics fm = g2.getFontMetrics();
+        g2.setColor(latched ? ledColor : (hovered ? new Color(0xd0d4dc) : TEXT_DIM));
+        g2.drawString(caption, (float) (cx - fm.stringWidth(caption) / 2.0), (float) (ky + kh - 4.5));
+
+        // Register tooltip hit
+        if (!this.partial)
+        {
+            String tip = switch (tk)
+            {
+                case EJECT -> "EJECT - Go to library";
+                case STOP -> "STOP";
+                case RWND -> "RWND";
+                case PLAY -> "PLAY";
+                case FFWD -> "FFWD";
+                case PAUSE -> "PAUSE";
+                case REVERSE -> "REVERSE";
+            };
+            this.hits.add(new Hit(r, tip, null));
+        }
+    }
+
+    private static void paintTransportGlyph(Graphics2D g2, TransportKey tk, double cx, double cy, Color color)
+    {
+        g2.setColor(color);
+        switch (tk)
+        {
+            case EJECT ->
+            {
+                Path2D tri = new Path2D.Double();
+                tri.moveTo(cx, cy - 7.5);
+                tri.lineTo(cx + 8.5, cy + 1.5);
+                tri.lineTo(cx - 8.5, cy + 1.5);
+                tri.closePath();
+                g2.fill(tri);
+                g2.fill(new RoundRectangle2D.Double(cx - 8.5, cy + 4.0, 17.0, 3.0, 1.5, 1.5));
+            }
+            case STOP ->
+            {
+                g2.fill(new RoundRectangle2D.Double(cx - 6.5, cy - 6.5, 13.0, 13.0, 2.0, 2.0));
+            }
+            case RWND ->
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    double tip = cx - 9.5 + i * 9.5;
+                    Path2D tri = new Path2D.Double();
+                    tri.moveTo(tip, cy);
+                    tri.lineTo(tip + 9.5, cy - 6.5);
+                    tri.lineTo(tip + 9.5, cy + 6.5);
+                    tri.closePath();
+                    g2.fill(tri);
+                }
+            }
+            case PLAY ->
+            {
+                Path2D tri = new Path2D.Double();
+                tri.moveTo(cx + 8.5, cy);
+                tri.lineTo(cx - 6.5, cy - 7.8);
+                tri.lineTo(cx - 6.5, cy + 7.8);
+                tri.closePath();
+                g2.fill(tri);
+            }
+            case FFWD ->
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    double tip = cx + 9.5 - i * 9.5;
+                    Path2D tri = new Path2D.Double();
+                    tri.moveTo(tip, cy);
+                    tri.lineTo(tip - 9.5, cy - 6.5);
+                    tri.lineTo(tip - 9.5, cy + 6.5);
+                    tri.closePath();
+                    g2.fill(tri);
+                }
+            }
+            case PAUSE ->
+            {
+                g2.fill(new RoundRectangle2D.Double(cx - 6.5, cy - 6.8, 4.6, 13.6, 1.5, 1.5));
+                g2.fill(new RoundRectangle2D.Double(cx + 1.9, cy - 6.8, 4.6, 13.6, 1.5, 1.5));
+            }
+            case REVERSE ->
+            {
+                g2.setStroke(new BasicStroke(2.0f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                // Upper right-pointing arrow
+                g2.draw(new Line2D.Double(cx - 8.5, cy - 3.2, cx + 6.5, cy - 3.2));
+                Path2D topHead = new Path2D.Double();
+                topHead.moveTo(cx + 9.5, cy - 3.2);
+                topHead.lineTo(cx + 4.0, cy - 7.0);
+                topHead.lineTo(cx + 4.0, cy + 0.6);
+                topHead.closePath();
+                g2.fill(topHead);
+
+                // Lower left-pointing arrow
+                g2.draw(new Line2D.Double(cx + 8.5, cy + 3.4, cx - 6.5, cy + 3.4));
+                Path2D botHead = new Path2D.Double();
+                botHead.moveTo(cx - 9.5, cy + 3.4);
+                botHead.lineTo(cx - 4.0, cy - 0.4);
+                botHead.lineTo(cx - 4.0, cy + 7.2);
+                botHead.closePath();
+                g2.fill(botHead);
+            }
+        }
     }
 
     /** The recorder behind the record key. Without one the key stays dark. */

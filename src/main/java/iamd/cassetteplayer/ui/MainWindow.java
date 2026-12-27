@@ -29,7 +29,6 @@ public class MainWindow extends JPanel
     final public CassettePlayerWidget playerWidget;
     final public CassetteDesignEditorWidget designEditorWidget;
     final public CassetteContentEditorWidget contentEditorWidget;
-    final public CassettePlayerButtonWidget playerButtonWidget;
     final public TipJLabel masterVolumeError;
     // Contributed by ro0tf1sh: deck front panel, settings, mechanic sounds and tape machine remote
     final public DeckSettings deckSettings = new DeckSettings();
@@ -50,11 +49,11 @@ public class MainWindow extends JPanel
         this.playerWidget = new CassettePlayerWidget(libraryDataModel, playerDataModel);
         this.designEditorWidget = new CassetteDesignEditorWidget(libraryDataModel);
         this.contentEditorWidget = new CassetteContentEditorWidget(libraryDataModel);
-        this.playerButtonWidget = new CassettePlayerButtonWidget(playerDataModel);
         this.deckPanel = new DeckPanel(libraryDataModel, playerDataModel, this.deckSettings, this.tapeMachine);
         this.deckPanel.setCaseShown(() -> this.playerWidget.isCaseShown());
         this.deckPanel.setRecorder(this.recorder);
         this.playerWidget.setRecording(() -> this.recorder.isRecording());
+        this.playerWidget.setVolumeWheelHandler(delta -> this.deckPanel.adjustVolume(delta));
 
         JPanel libraryPanelContainerGenerator = new JPanel(new BorderLayout());
         libraryPanelContainerGenerator.add(this.libraryWidget);
@@ -62,14 +61,10 @@ public class MainWindow extends JPanel
         
         BorderListPanelGenerator playerPanelContainerGenerator = new BorderListPanelGenerator(BorderLayout.NORTH);
         playerPanelContainerGenerator.add(this.masterVolumeError = new TipJLabel(Texts.t("Error: master volume adjustment is not available."), new Color(0xfdc1c5), false));
-        playerPanelContainerGenerator.add(new TipJLabel(Texts.t("Tip: Use mouse wheel to adjust master volume."), true));
 
         JPanel playerPanel = new JPanel(new BorderLayout());
         playerPanel.add(playerPanelContainerGenerator.extractPanel(this.playerWidget));
-        JPanel deck = new JPanel(new BorderLayout());
-        deck.add(this.deckPanel, BorderLayout.NORTH);
-        deck.add(this.playerButtonWidget, BorderLayout.SOUTH);
-        playerPanel.add(deck, BorderLayout.SOUTH);
+        playerPanel.add(this.deckPanel, BorderLayout.SOUTH);
         
         this.masterVolumeError.setVisible(false);
         

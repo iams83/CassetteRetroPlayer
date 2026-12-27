@@ -356,7 +356,18 @@ public class CassetteDesignEditorWidget extends JPanel
                     JOptionPane.YES_NO_OPTION,
                     JOptionPane.INFORMATION_MESSAGE);
             if (choice == JOptionPane.YES_OPTION && java.awt.Desktop.isDesktopSupported())
-                java.awt.Desktop.getDesktop().open(file);
+            {
+                try
+                {
+                    java.awt.Desktop.getDesktop().open(file);
+                }
+                catch (IOException openEx)
+                {
+                    // If Windows has no app registered for .obj, open the containing folder instead
+                    if (file.getParentFile() != null)
+                        java.awt.Desktop.getDesktop().open(file.getParentFile());
+                }
+            }
         }
         catch (IOException ex)
         {

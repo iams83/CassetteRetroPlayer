@@ -32,7 +32,7 @@ public class CassettePlayerDataModel
     
     private Status status;
     
-    private int masterGainPercentage;
+    private int masterGainPercentage = 75;
 
     public Status getStatus()
     {
@@ -53,6 +53,9 @@ public class CassettePlayerDataModel
     {
         if (this.masterGainPercentage == -1)
             return false;
+
+        if (value != -1)
+            value = Math.max(0, Math.min(100, value));
         
         if (this.masterGainPercentage != value)
         {
