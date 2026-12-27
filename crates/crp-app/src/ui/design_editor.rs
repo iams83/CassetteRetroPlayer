@@ -38,7 +38,7 @@ pub fn show_design_editor(
     let mut changed = false;
 
     ui.horizontal(|ui| {
-        if ui.button(format!("← {}", tr(lang, "Return"))).clicked() {
+        if ui.button(format!("< {}", tr(lang, "Return"))).clicked() {
             actions.push(DesignEditorAction::Return);
         }
         ui.separator();

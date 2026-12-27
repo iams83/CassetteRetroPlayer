@@ -46,13 +46,13 @@ pub fn show_library_view(
                 .size(13.0),
         );
         ui.separator();
-        if ui.button(format!("🔍 {}", tr(lang, "Find a track"))).clicked() {
+        if ui.button(tr(lang, "Find a track")).clicked() {
             actions.push(LibraryUiAction::OpenSearch);
         }
         let miss_lbl = if missing_count > 0 {
-            format!("⚠ {} ({missing_count})", tr(lang, "Find missing files..."))
+            format!("{} ({missing_count})", tr(lang, "Find missing files..."))
         } else {
-            format!("📁 {}", tr(lang, "Find missing files..."))
+            tr(lang, "Find missing files...").to_string()
         };
         if ui.button(miss_lbl).clicked() {
             actions.push(LibraryUiAction::FindMissingFiles);
@@ -62,7 +62,7 @@ pub fn show_library_view(
                 actions.push(LibraryUiAction::ChangeColumns(1));
             }
             ui.label(RichText::new(format!("{columns} cols")).size(12.0).color(Color32::from_rgb(160, 165, 174)));
-            if ui.small_button("−").on_hover_text("Fewer columns").clicked() {
+            if ui.small_button("-").on_hover_text("Fewer columns").clicked() {
                 actions.push(LibraryUiAction::ChangeColumns(-1));
             }
         });

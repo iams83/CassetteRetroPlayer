@@ -24,7 +24,7 @@ pub fn show_case_overlay(ui: &mut Ui, cassette: &Cassette) -> Option<CaseOverlay
                         .color(Color32::from_rgb(28, 26, 22)),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("✕ Close (I)").clicked() {
+                    if ui.button("X Close (I)").clicked() {
                         action = Some(CaseOverlayAction::Close);
                     }
                 });
@@ -96,7 +96,7 @@ pub fn show_case_overlay(ui: &mut Ui, cassette: &Cassette) -> Option<CaseOverlay
                                             Color32::from_rgb(32, 30, 26)
                                         };
                                         let rt = if active {
-                                            RichText::new(format!("▶ {label}")).strong().color(text_col)
+                                            RichText::new(format!("> {label}")).strong().color(text_col)
                                         } else {
                                             RichText::new(label).color(text_col)
                                         };

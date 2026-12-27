@@ -184,6 +184,7 @@ impl CassetteRetroApp {
         }
         self.stop_transport(false);
         self.library.current_index = Some(index);
+        self.deck_ui.counter_zero = 0.0;
         self.view = ActiveView::Player;
         self.case_shown = false;
         self.audio.send(AudioCommand::PlayMechanic(MechanicSound::Insert));
@@ -339,6 +340,7 @@ impl CassetteRetroApp {
         self.audio.send(AudioCommand::SetWinding(false));
         self.audio.send(AudioCommand::PlayMechanic(MechanicSound::Reverse));
         cassette.reverse();
+        self.deck_ui.counter_zero = 0.0;
         self.status = TransportStatus::Stop;
         self.paused = false;
         self.flip_anim = Some(FlipAnim {
@@ -815,7 +817,10 @@ impl CassetteRetroApp {
             if let Some(c) = self.library.current_mut() {
                 let prev = c.current_frame();
                 let total = c.total_frame_count();
-                let prev_cnt = c.progress() * 640.0 - counter_zero_raw;
+                let prev_cnt = DeckPanelState::counter_reading(
+                    c.current_side_ref().position_seconds(),
+                    c.current_side_ref().duration_seconds(),
+                ) - counter_zero_raw;
 
                 if self.status == TransportStatus::Ffwd {
                     let next = (prev + delta).min(total);
@@ -842,7 +847,10 @@ impl CassetteRetroApp {
                         }
                     }
                     c.set_current_frame(next);
-                    let next_cnt = c.progress() * 640.0 - counter_zero_raw;
+                    let next_cnt = DeckPanelState::counter_reading(
+                        c.current_side_ref().position_seconds(),
+                        c.current_side_ref().duration_seconds(),
+                    ) - counter_zero_raw;
                     if mem_stop && target_search.is_none() && prev_cnt > 0.0 && next_cnt <= 0.0 {
                         self.auto_stop();
                     } else if next == 0 {
@@ -992,7 +1000,7 @@ impl eframe::App for CassetteRetroApp {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(msg).color(Color32::from_rgb(255, 200, 90)));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("✕").clicked() {
+                            if ui.small_button("X").clicked() {
                                 self.status_banner = None;
                             }
                         });

@@ -84,12 +84,26 @@ impl DeckPanelState {
         animating
     }
 
+    /// Reading of a real mechanical tape counter: counts turns of the take-up reel
+    /// (fast when empty, slower when full; 1 count per 2 turns).
     pub fn raw_counter(&self, cassette: Option<&Cassette>) -> f64 {
         let Some(c) = cassette else {
             return 0.0;
         };
-        // Classic 3-digit mechanical tape counter (~0..999 across the side)
-        c.progress() * 640.0
+        let side = c.current_side_ref();
+        Self::counter_reading(side.position_seconds(), side.duration_seconds())
+    }
+
+    pub fn counter_reading(position: f64, duration: f64) -> f64 {
+        if duration <= 0.0 || position <= 0.0 {
+            return 0.0;
+        }
+        const HUB: f64 = 0.011;
+        const FULL: f64 = 0.025;
+        const SPEED: f64 = 0.0476;
+        let thickness = std::f64::consts::PI * (FULL * FULL - HUB * HUB) / (SPEED * duration);
+        let radius = (HUB * HUB + SPEED * thickness * position.min(duration) / std::f64::consts::PI).sqrt();
+        (radius - HUB) / thickness / 2.0
     }
 
     pub fn display_counter(&self, cassette: Option<&Cassette>) -> f64 {
@@ -170,34 +184,101 @@ pub fn show_deck_panel(
         Color32::from_rgb(152, 156, 166),
     );
 
-    // 3-digit counter drum display
-    let drum_rect = to_rect(26.0, 30.0, 96.0, 32.0);
-    p.rect_filled(drum_rect, CornerRadius::same(3), Color32::from_rgb(10, 11, 13));
-    p.rect_stroke(drum_rect, CornerRadius::same(3), Stroke::new(1.0_f32, Color32::from_rgb(56, 60, 68)), StrokeKind::Inside);
-    let cnt = state.display_counter(cassette).floor() as u32 % 1000;
-    let digits = [cnt / 100, (cnt / 10) % 10, cnt % 10];
-    for (i, d) in digits.iter().enumerate() {
-        let dx = drum_rect.left() + (i as f32 + 0.5) * (drum_rect.width() / 3.0);
-        if i > 0 {
-            let sx = drum_rect.left() + i as f32 * (drum_rect.width() / 3.0);
-            p.line_segment(
-                [Pos2::new(sx, drum_rect.top() + 2.0), Pos2::new(sx, drum_rect.bottom() - 2.0)],
-                Stroke::new(1.0_f32, Color32::from_rgb(38, 40, 46)),
+    // 3-digit rolling mechanical drum counter (physical wheels that roll up & down)
+    let drum_rect = to_rect(24.0, 28.0, 96.0, 38.0);
+    p.rect_filled(drum_rect, CornerRadius::same(4), Color32::from_rgb(10, 11, 13));
+    p.rect_stroke(drum_rect, CornerRadius::same(4), Stroke::new(1.2_f32, Color32::from_rgb(64, 68, 76)), StrokeKind::Inside);
+
+    let counter_val = state.display_counter(cassette);
+    let whole = counter_val.floor() as u32;
+    let roll = (counter_val - counter_val.floor()) as f32;
+    let digits = [(whole / 100) % 10, (whole / 10) % 10, whole % 10];
+    let rolls = [
+        if digits[1] == 9 && digits[2] == 9 { roll } else { 0.0 },
+        if digits[2] == 9 { roll } else { 0.0 },
+        roll,
+    ];
+
+    let inner_pad = 3.0 * scale;
+    let wheel_gap = 2.0 * scale;
+    let wheel_w = (drum_rect.width() - inner_pad * 2.0 - wheel_gap * 2.0) / 3.0;
+    let wheel_h = drum_rect.height() - inner_pad * 2.0;
+
+    for i in 0..3 {
+        let wx = drum_rect.left() + inner_pad + i as f32 * (wheel_w + wheel_gap);
+        let wy = drum_rect.top() + inner_pad;
+        let wheel_rect = Rect::from_min_size(Pos2::new(wx, wy), Vec2::new(wheel_w, wheel_h));
+
+        // Cylindrical ivory drum shading (darker top/bottom, bright center)
+        let slices = 8;
+        for s in 0..slices {
+            let t0 = s as f32 / slices as f32;
+            let t1 = (s + 1) as f32 / slices as f32;
+            let tm = (t0 + t1) * 0.5;
+            // Cosine profile for cylinder curvature
+            let light = 0.58 + 0.42 * (tm * PI).sin();
+            let r = (247.0 * light) as u8;
+            let g = (242.0 * light) as u8;
+            let b = (226.0 * light) as u8;
+            let sr = Rect::from_min_max(
+                Pos2::new(wheel_rect.left(), wheel_rect.top() + t0 * wheel_h),
+                Pos2::new(wheel_rect.right(), wheel_rect.top() + t1 * wheel_h + 0.5),
             );
+            p.rect_filled(sr, CornerRadius::ZERO, Color32::from_rgb(r, g, b));
         }
-        p.text(
-            Pos2::new(dx, drum_rect.center().y),
+
+        // Clipped rolling digits: current moves UP as counter increases, next rises from bottom
+        let clipped = p.with_clip_rect(wheel_rect);
+        let d_cur = digits[i];
+        let d_next = (d_cur + 1) % 10;
+        let d_prev = (d_cur + 9) % 10;
+        let r_frac = rolls[i];
+        let digit_col = if i == 2 {
+            Color32::from_rgb(179, 32, 37) // Classic vintage red units wheel
+        } else {
+            Color32::from_rgb(24, 24, 26)
+        };
+        let font = FontId::monospace(23.0 * scale);
+        let pitch_y = wheel_h * 0.92;
+        let cy = wheel_rect.center().y;
+
+        clipped.text(
+            Pos2::new(wheel_rect.center().x, cy - (1.0 + r_frac) * pitch_y),
             Align2::CENTER_CENTER,
-            format!("{d}"),
-            FontId::monospace(20.0 * scale),
-            Color32::from_rgb(236, 238, 242),
+            format!("{d_prev}"),
+            font.clone(),
+            digit_col,
         );
+        clipped.text(
+            Pos2::new(wheel_rect.center().x, cy - r_frac * pitch_y),
+            Align2::CENTER_CENTER,
+            format!("{d_cur}"),
+            font.clone(),
+            digit_col,
+        );
+        clipped.text(
+            Pos2::new(wheel_rect.center().x, cy + (1.0 - r_frac) * pitch_y),
+            Align2::CENTER_CENTER,
+            format!("{d_next}"),
+            font,
+            digit_col,
+        );
+
+        // Top & bottom curved drum shadows inside slot
+        let top_sh = Rect::from_min_size(wheel_rect.min, Vec2::new(wheel_w, wheel_h * 0.24));
+        let bot_sh = Rect::from_min_size(
+            Pos2::new(wheel_rect.left(), wheel_rect.bottom() - wheel_h * 0.24),
+            Vec2::new(wheel_w, wheel_h * 0.24),
+        );
+        p.rect_filled(top_sh, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(0, 0, 0, 72));
+        p.rect_filled(bot_sh, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(0, 0, 0, 82));
+        p.rect_stroke(wheel_rect, CornerRadius::ZERO, Stroke::new(0.8_f32, Color32::from_rgb(30, 30, 34)), StrokeKind::Inside);
     }
 
-    if micro_key(ui, to_rect(128.0, 30.0, 56.0, 15.0), "RESET", false, Color32::from_rgb(180, 184, 192), scale, "Reset tape counter to 000 (Key 0)") {
+    if micro_key(ui, to_rect(126.0, 29.0, 58.0, 17.0), "RESET", false, Color32::from_rgb(180, 184, 192), scale, "Reset tape counter to 000 (Key 0)") {
         actions.push(DeckUiAction::ResetCounter);
     }
-    if micro_key(ui, to_rect(128.0, 48.0, 56.0, 15.0), "MEM", settings.memory_stop, Color32::from_rgb(255, 176, 0), scale, "Memory stop: rewind stops at 000") {
+    if micro_key(ui, to_rect(126.0, 49.0, 58.0, 17.0), "MEM", settings.memory_stop, Color32::from_rgb(255, 176, 0), scale, "Memory stop: rewind stops at 000") {
         actions.push(DeckUiAction::ToggleMemoryStop);
     }
 
@@ -257,7 +338,7 @@ pub fn show_deck_panel(
 
     let (line1, line2, badge) = if recording {
         (
-            "● RECORDING IN PROGRESS".to_string(),
+            "RECORDING IN PROGRESS".to_string(),
             "Press REC or STOP to finish take".to_string(),
             "REC".to_string(),
         )
@@ -357,7 +438,7 @@ pub fn show_deck_panel(
     if micro_key(ui, to_rect(804.0, sw_y, 66.0, sw_h), "FIND", false, Color32::from_rgb(120, 195, 255), scale, "Search tracks across all cassettes (Ctrl+F)") {
         actions.push(DeckUiAction::OpenSearch);
     }
-    if micro_key(ui, to_rect(876.0, sw_y, 70.0, sw_h), "● REC", recording, Color32::from_rgb(229, 72, 77), scale, "Start / stop audio recording onto this side (Key R)") {
+    if micro_key_rec(ui, to_rect(876.0, sw_y, 70.0, sw_h), recording, scale, "Start / stop audio recording onto this side (Key R)") {
         actions.push(DeckUiAction::ToggleRecord);
     }
 
@@ -399,25 +480,25 @@ pub fn show_deck_panel(
         actions.push(DeckUiAction::SetVolume(new_vol));
     }
 
-    // ── 5. Lower Mechanical Transport Key Bay ───────────────────────────────────
-    let keys: &[(&str, bool, Color32, DeckUiAction, &str)] = &[
-        ("⏏ EJECT", false, Color32::from_rgb(220, 224, 232), DeckUiAction::Eject, "Eject cassette and return to shelf (Esc)"),
-        ("■ STOP", status == TransportStatus::Stop, Color32::from_rgb(235, 145, 75), DeckUiAction::Stop, "Stop tape"),
-        ("◄◄ RWND", status == TransportStatus::Rwnd, Color32::from_rgb(255, 190, 50), DeckUiAction::Rewind, "Rewind tape (Left Arrow)"),
-        ("▶ PLAY", status == TransportStatus::Play && !paused, Color32::from_rgb(83, 215, 105), DeckUiAction::Play, "Play cassette (Space)"),
-        ("►► FFWD", status == TransportStatus::Ffwd, Color32::from_rgb(255, 190, 50), DeckUiAction::Ffwd, "Fast forward tape (Right Arrow)"),
-        ("❚❚ PAUSE", paused, Color32::from_rgb(255, 176, 0), DeckUiAction::Pause, "Pause / resume playback"),
-        ("⇄ FLIP", false, Color32::from_rgb(120, 195, 255), DeckUiAction::Reverse, "Flip cassette to the other side (3D)"),
+    // ── 5. Lower Mechanical Transport Key Bay (Pure Vector Icons) ───────────────
+    let keys: &[(TransportIcon, &str, bool, Color32, DeckUiAction, &str)] = &[
+        (TransportIcon::Eject, "EJECT", false, Color32::from_rgb(220, 224, 232), DeckUiAction::Eject, "Eject cassette and return to shelf (Esc)"),
+        (TransportIcon::Stop, "STOP", status == TransportStatus::Stop, Color32::from_rgb(235, 145, 75), DeckUiAction::Stop, "Stop tape"),
+        (TransportIcon::Rwnd, "RWND", status == TransportStatus::Rwnd, Color32::from_rgb(255, 190, 50), DeckUiAction::Rewind, "Rewind tape (Left Arrow)"),
+        (TransportIcon::Play, "PLAY", status == TransportStatus::Play && !paused, Color32::from_rgb(83, 215, 105), DeckUiAction::Play, "Play cassette (Space)"),
+        (TransportIcon::Ffwd, "FFWD", status == TransportStatus::Ffwd, Color32::from_rgb(255, 190, 50), DeckUiAction::Ffwd, "Fast forward tape (Right Arrow)"),
+        (TransportIcon::Pause, "PAUSE", paused, Color32::from_rgb(255, 176, 0), DeckUiAction::Pause, "Pause / resume playback"),
+        (TransportIcon::Flip, "FLIP", false, Color32::from_rgb(120, 195, 255), DeckUiAction::Reverse, "Flip cassette to the other side (3D)"),
     ];
 
     let bay_x = 16.0;
     let bay_w = 1002.0;
     let gap = 8.0;
     let key_w = (bay_w - gap * (keys.len() as f32 - 1.0)) / keys.len() as f32;
-    for (i, (label, latched, led_col, act, tip)) in keys.iter().enumerate() {
+    for (i, (icon, label, latched, led_col, act, tip)) in keys.iter().enumerate() {
         let kx = bay_x + i as f32 * (key_w + gap);
         let krect = to_rect(kx, 136.0, key_w, 48.0);
-        if transport_key(ui, krect, label, *latched, *led_col, scale, tip) {
+        if transport_key(ui, krect, *icon, label, *latched, *led_col, scale, tip) {
             actions.push(act.clone());
         }
     }
@@ -638,9 +719,162 @@ fn micro_key(
     clicked
 }
 
+#[derive(Debug, Clone, Copy)]
+enum TransportIcon {
+    Eject,
+    Stop,
+    Rwnd,
+    Play,
+    Ffwd,
+    Pause,
+    Flip,
+}
+
+fn micro_key_rec(ui: &mut Ui, rect: Rect, recording: bool, scale: f32, tip: &str) -> bool {
+    let resp = ui.allocate_rect(rect, Sense::click());
+    let p = ui.painter().clone();
+    let red = Color32::from_rgb(229, 72, 77);
+    let bg = if resp.is_pointer_button_down_on() {
+        Color32::from_rgb(26, 28, 32)
+    } else if resp.hovered() {
+        Color32::from_rgb(66, 70, 78)
+    } else if recording {
+        Color32::from_rgb(64, 34, 38)
+    } else {
+        Color32::from_rgb(46, 49, 56)
+    };
+    p.rect_filled(rect, CornerRadius::same(3), bg);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(3),
+        Stroke::new(1.0_f32, if recording { red } else { Color32::from_rgb(24, 26, 30) }),
+        StrokeKind::Inside,
+    );
+    let dot_pos = Pos2::new(rect.center().x - 15.0 * scale, rect.center().y);
+    p.circle_filled(dot_pos, 4.0 * scale, if recording { Color32::from_rgb(255, 68, 72) } else { red });
+    if recording {
+        p.circle_filled(dot_pos, 7.0 * scale, Color32::from_rgba_unmultiplied(255, 68, 72, 70));
+    }
+    p.text(
+        Pos2::new(rect.center().x + 6.0 * scale, rect.center().y),
+        Align2::CENTER_CENTER,
+        "REC",
+        FontId::monospace(9.5 * scale),
+        if recording { Color32::WHITE } else { Color32::from_rgb(218, 222, 230) },
+    );
+    let clicked = resp.clicked();
+    resp.on_hover_text(tip);
+    clicked
+}
+
+fn paint_transport_icon(p: &egui::Painter, center: Pos2, icon: TransportIcon, size: f32, col: Color32) {
+    let h = size;
+    let half = h * 0.5;
+    match icon {
+        TransportIcon::Eject => {
+            // Upward triangle + bar underneath
+            let tri = vec![
+                Pos2::new(center.x, center.y - half),
+                Pos2::new(center.x + half * 1.15, center.y + half * 0.25),
+                Pos2::new(center.x - half * 1.15, center.y + half * 0.25),
+            ];
+            p.add(egui::Shape::convex_polygon(tri, col, Stroke::NONE));
+            let bar = Rect::from_min_max(
+                Pos2::new(center.x - half * 1.15, center.y + half * 0.55),
+                Pos2::new(center.x + half * 1.15, center.y + half * 0.95),
+            );
+            p.rect_filled(bar, CornerRadius::same(1), col);
+        }
+        TransportIcon::Stop => {
+            let sq = Rect::from_center_size(center, Vec2::splat(h * 0.88));
+            p.rect_filled(sq, CornerRadius::same(1), col);
+        }
+        TransportIcon::Rwnd => {
+            // Two crisp left-pointing triangles
+            let tw = h * 0.72;
+            for offset in [-tw * 0.52, tw * 0.52] {
+                let cx = center.x + offset;
+                let tri = vec![
+                    Pos2::new(cx - tw * 0.5, center.y),
+                    Pos2::new(cx + tw * 0.5, center.y - half * 0.92),
+                    Pos2::new(cx + tw * 0.5, center.y + half * 0.92),
+                ];
+                p.add(egui::Shape::convex_polygon(tri, col, Stroke::NONE));
+            }
+        }
+        TransportIcon::Play => {
+            let tri = vec![
+                Pos2::new(center.x - half * 0.8, center.y - half * 0.95),
+                Pos2::new(center.x + half * 1.0, center.y),
+                Pos2::new(center.x - half * 0.8, center.y + half * 0.95),
+            ];
+            p.add(egui::Shape::convex_polygon(tri, col, Stroke::NONE));
+        }
+        TransportIcon::Ffwd => {
+            // Two crisp right-pointing triangles
+            let tw = h * 0.72;
+            for offset in [-tw * 0.52, tw * 0.52] {
+                let cx = center.x + offset;
+                let tri = vec![
+                    Pos2::new(cx - tw * 0.5, center.y - half * 0.92),
+                    Pos2::new(cx + tw * 0.5, center.y),
+                    Pos2::new(cx - tw * 0.5, center.y + half * 0.92),
+                ];
+                p.add(egui::Shape::convex_polygon(tri, col, Stroke::NONE));
+            }
+        }
+        TransportIcon::Pause => {
+            // Two crisp vertical bars
+            let bw = h * 0.28;
+            let gap = h * 0.20;
+            let left = Rect::from_center_size(
+                Pos2::new(center.x - (bw * 0.5 + gap * 0.5), center.y),
+                Vec2::new(bw, h * 0.92),
+            );
+            let right = Rect::from_center_size(
+                Pos2::new(center.x + (bw * 0.5 + gap * 0.5), center.y),
+                Vec2::new(bw, h * 0.92),
+            );
+            p.rect_filled(left, CornerRadius::same(1), col);
+            p.rect_filled(right, CornerRadius::same(1), col);
+        }
+        TransportIcon::Flip => {
+            // Top right-pointing arrow + bottom left-pointing arrow
+            let stroke = Stroke::new((size * 0.14).max(1.5_f32), col);
+            let y_top = center.y - half * 0.45;
+            let y_bot = center.y + half * 0.45;
+            let x_l = center.x - half * 1.05;
+            let x_r = center.x + half * 1.05;
+            let ah = half * 0.45;
+            p.line_segment([Pos2::new(x_l, y_top), Pos2::new(x_r - ah * 0.4, y_top)], stroke);
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(x_r, y_top),
+                    Pos2::new(x_r - ah, y_top - ah * 0.72),
+                    Pos2::new(x_r - ah, y_top + ah * 0.72),
+                ],
+                col,
+                Stroke::NONE,
+            ));
+            p.line_segment([Pos2::new(x_l + ah * 0.4, y_bot), Pos2::new(x_r, y_bot)], stroke);
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(x_l, y_bot),
+                    Pos2::new(x_l + ah, y_bot - ah * 0.72),
+                    Pos2::new(x_l + ah, y_bot + ah * 0.72),
+                ],
+                col,
+                Stroke::NONE,
+            ));
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn transport_key(
     ui: &mut Ui,
     rect: Rect,
+    icon: TransportIcon,
     label: &str,
     latched: bool,
     led_col: Color32,
@@ -693,12 +927,16 @@ fn transport_key(
         if latched { led_col } else { Color32::from_rgb(28, 30, 34) },
     );
 
+    let fg = if latched { Color32::WHITE } else { Color32::from_rgb(224, 228, 236) };
+    let icon_center = Pos2::new(key_rect.center().x - 24.0 * scale, key_rect.center().y + 4.5 * scale);
+    paint_transport_icon(&p, icon_center, icon, 11.5 * scale, fg);
+
     p.text(
-        Pos2::new(key_rect.center().x, key_rect.center().y + 4.0 * scale),
+        Pos2::new(key_rect.center().x + 12.0 * scale, key_rect.center().y + 4.5 * scale),
         Align2::CENTER_CENTER,
         label,
-        FontId::proportional(13.0 * scale),
-        if latched { Color32::WHITE } else { Color32::from_rgb(222, 226, 234) },
+        FontId::proportional(11.5 * scale),
+        fg,
     );
 
     let clicked = resp.clicked();
