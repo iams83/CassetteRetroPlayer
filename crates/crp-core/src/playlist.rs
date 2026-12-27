@@ -167,3 +167,73 @@ pub fn cassette_name_from_playlist(playlist: &Path) -> String {
 
     name.trim().to_string()
 }
+
+/// Recursively collects all local audio files inside `dir`, sorted cleanly by relative path.
+pub fn collect_all_audio_in_dir(dir: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = walkdir::WalkDir::new(dir)
+        .follow_links(true)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_file() && is_audio_file(e.path()))
+        .map(|e| e.into_path())
+        .collect();
+    files.sort_by(|a, b| {
+        a.to_string_lossy()
+            .to_ascii_lowercase()
+            .cmp(&b.to_string_lossy().to_ascii_lowercase())
+    });
+    files
+}
+
+/// Groups a dropped/selected folder into one or more `(folder_name, tracks)` cassettes:
+/// - If `dir` directly contains audio files, returns a single cassette with all audio files in `dir` (recursively).
+/// - If `dir` has no direct audio files at root, creates one cassette per immediate subfolder that contains audio.
+pub fn collect_folder_cassettes(dir: &Path) -> Vec<(String, Vec<PathBuf>)> {
+    let mut direct_audio = Vec::new();
+    let mut subdirs = Vec::new();
+
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.filter_map(Result::ok) {
+            let p = entry.path();
+            if p.is_file() && is_audio_file(&p) {
+                direct_audio.push(p);
+            } else if p.is_dir() {
+                subdirs.push(p);
+            }
+        }
+    }
+
+    let dir_name = dir
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Mixtape")
+        .to_string();
+
+    if !direct_audio.is_empty() || subdirs.is_empty() {
+        let all = collect_all_audio_in_dir(dir);
+        if all.is_empty() {
+            Vec::new()
+        } else {
+            vec![(dir_name, all)]
+        }
+    } else {
+        subdirs.sort_by(|a, b| {
+            a.to_string_lossy()
+                .to_ascii_lowercase()
+                .cmp(&b.to_string_lossy().to_ascii_lowercase())
+        });
+        let mut groups = Vec::new();
+        for sub in subdirs {
+            let tracks = collect_all_audio_in_dir(&sub);
+            if !tracks.is_empty() {
+                let name = sub
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Mixtape")
+                    .to_string();
+                groups.push((name, tracks));
+            }
+        }
+        groups
+    }
+}

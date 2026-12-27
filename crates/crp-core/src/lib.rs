@@ -92,6 +92,18 @@ mod tests {
     }
 
     #[test]
+    fn next_distinct_covers_all_12_designs_without_repeats() {
+        let mut designs = Vec::new();
+        for _ in 0..12 {
+            let refs: Vec<&CassetteDesignModel> = designs.iter().collect();
+            designs.push(CassetteDesignModel::next_distinct(&refs));
+        }
+        let unique: std::collections::HashSet<CassetteDesign> =
+            designs.iter().map(|d| d.design).collect();
+        assert_eq!(unique.len(), 12, "Expected all 12 designs before repeating");
+    }
+
+    #[test]
     fn real_user_library_parses_if_present() {
         let user_lib = LibraryStorage::default_path();
         if user_lib.is_file() {

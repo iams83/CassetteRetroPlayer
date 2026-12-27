@@ -29,8 +29,9 @@ pub fn tr(lang: Language, english: &'static str) -> &'static str {
 fn translate_de(en: &str) -> Option<&'static str> {
     Some(match en {
         "Find a track" => "Titel suchen",
-        "Drag music files" => "Musikdateien hierher ziehen,",
+        "Drag music files" => "Musikdateien oder Ordner hierher ziehen,",
         "to create a new cassette." => "um eine neue Kassette anzulegen.",
+        "Add folder..." => "Ordner hinzufügen...",
         "Design:" => "Bauart:",
         "Case color:" => "Gehäusefarbe:",
         "Translucency:" => "Transparenz:",
@@ -97,8 +98,9 @@ fn translate_de(en: &str) -> Option<&'static str> {
 fn translate_es(en: &str) -> Option<&'static str> {
     Some(match en {
         "Find a track" => "Buscar pista",
-        "Drag music files" => "Arrastra archivos de música",
+        "Drag music files" => "Arrastra música o carpetas",
         "to create a new cassette." => "para crear un nuevo cassette.",
+        "Add folder..." => "Añadir carpeta...",
         "Design:" => "Diseño:",
         "Case color:" => "Color carcasa:",
         "Translucency:" => "Traslucidez:",

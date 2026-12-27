@@ -16,7 +16,10 @@ use crp_core::model::{
     AutoReverse, Cassette, CassetteDesignModel, CassetteLibrary, DeckSettings, Side, Track,
     TrackMetadata, TransportStatus,
 };
-use crp_core::playlist::{cassette_name_from_playlist, find_other_side_playlist, read_playlist};
+use crp_core::playlist::{
+    cassette_name_from_playlist, collect_all_audio_in_dir, collect_folder_cassettes,
+    find_other_side_playlist, read_playlist,
+};
 use crp_core::relocator::{apply_relocations, list_missing_files, search_relocations};
 use crp_core::storage::{ConfigStore, LibraryStorage};
 use crp_render3d::export_obj_mtl;
@@ -458,6 +461,12 @@ impl CassetteRetroApp {
         self.show_banner(format!("Saved recording: {}", path.display()));
     }
 
+    fn next_distinct_design(&self) -> CassetteDesignModel {
+        let existing: Vec<&CassetteDesignModel> =
+            self.library.cassettes.iter().map(|c| &c.design).collect();
+        CassetteDesignModel::next_distinct(&existing)
+    }
+
     fn handle_dropped_paths(&mut self, paths: Vec<PathBuf>, add_to_editor_side: Option<(usize, Side)>) {
         if paths.is_empty() {
             return;
@@ -465,7 +474,13 @@ impl CassetteRetroApp {
         if let Some((c_idx, side_id)) = add_to_editor_side {
             let mut added_metas = Vec::new();
             for p in paths {
-                if is_playlist_file(&p) {
+                if p.is_dir() {
+                    for f in collect_all_audio_in_dir(&p) {
+                        if let Some(m) = probe_track_metadata(&f) {
+                            added_metas.push(m);
+                        }
+                    }
+                } else if is_playlist_file(&p) {
                     if let Ok((files, _)) = read_playlist(&p) {
                         for f in files {
                             if let Some(m) = probe_track_metadata(&f) {
@@ -496,14 +511,34 @@ impl CassetteRetroApp {
             return;
         }
 
-        // Standard library drop: paired playlists become one dual-side cassette; loose files become one cassette.
+        // Standard library drop:
+        // - Folders: each folder (or album subfolder) becomes its own cassette with a distinct design
+        // - Paired playlists: one dual-side cassette with a distinct design
+        // - Loose audio files: one cassette with a distinct design
         let mut done_playlists = HashSet::new();
         let mut loose_audio = Vec::new();
         let mut skipped_total = 0usize;
-        let mut created = 0usize;
+        let first_new_idx = self.library.cassettes.len();
 
         for p in &paths {
-            if p.is_file() && is_playlist_file(p) {
+            if p.is_dir() {
+                for (folder_name, files) in collect_folder_cassettes(p) {
+                    let tracks: Vec<TrackMetadata> = files.iter().filter_map(|f| probe_track_metadata(f)).collect();
+                    if !tracks.is_empty() {
+                        let design = self.next_distinct_design();
+                        let mut c = Cassette::from_balanced_tracks(tracks, design);
+                        if !folder_name.is_empty() {
+                            if c.side_a.header_line.is_empty() || c.side_a.header_line == "Various Artists" {
+                                c.side_a.header_line = folder_name.clone();
+                            }
+                            if c.side_b.header_line.is_empty() || c.side_b.header_line == "Various Artists" {
+                                c.side_b.header_line = folder_name;
+                            }
+                        }
+                        self.library.add(c);
+                    }
+                }
+            } else if p.is_file() && is_playlist_file(p) {
                 let canon = p.canonicalize().unwrap_or_else(|_| p.clone());
                 if !done_playlists.insert(canon) {
                     continue;
@@ -521,27 +556,25 @@ impl CassetteRetroApp {
                     let ta: Vec<TrackMetadata> = fa.iter().filter_map(|f| probe_track_metadata(f)).collect();
                     let tb: Vec<TrackMetadata> = fb.iter().filter_map(|f| probe_track_metadata(f)).collect();
                     if !ta.is_empty() || !tb.is_empty() {
-                        let design = CassetteDesignModel::random_preset(self.library.cassettes.len());
+                        let design = self.next_distinct_design();
                         let mut c = Cassette::from_sides(ta, tb, design);
                         if !name.is_empty() {
                             c.side_a.header_line = name.clone();
                             c.side_b.header_line = name;
                         }
                         self.library.add(c);
-                        created += 1;
                     }
                 } else if let Ok((files, skipped)) = read_playlist(p) {
                     skipped_total += skipped.len();
                     let tracks: Vec<TrackMetadata> = files.iter().filter_map(|f| probe_track_metadata(f)).collect();
                     if !tracks.is_empty() {
-                        let design = CassetteDesignModel::random_preset(self.library.cassettes.len());
+                        let design = self.next_distinct_design();
                         let mut c = Cassette::from_balanced_tracks(tracks, design);
                         if !name.is_empty() {
                             c.side_a.header_line = name.clone();
                             c.side_b.header_line = name;
                         }
                         self.library.add(c);
-                        created += 1;
                     }
                 }
             } else if p.is_file() && is_audio_file(p) {
@@ -552,24 +585,25 @@ impl CassetteRetroApp {
         if !loose_audio.is_empty() {
             let tracks: Vec<TrackMetadata> = loose_audio.iter().filter_map(|f| probe_track_metadata(f)).collect();
             if !tracks.is_empty() {
-                let design = CassetteDesignModel::random_preset(self.library.cassettes.len());
+                let design = self.next_distinct_design();
                 let c = Cassette::from_balanced_tracks(tracks, design);
                 self.library.add(c);
-                created += 1;
             }
         }
 
+        let created = self.library.cassettes.len().saturating_sub(first_new_idx);
         if created > 0 {
             if self.settings.levelling {
-                if let Some(last) = self.library.cassettes.last() {
-                    let paths: Vec<PathBuf> = last
-                        .side_a
-                        .audio_tracks()
-                        .chain(last.side_b.audio_tracks())
-                        .map(|m| m.file.clone())
-                        .collect();
-                    self.loudness.queue_many(paths);
-                }
+                let paths: Vec<PathBuf> = self.library.cassettes[first_new_idx..]
+                    .iter()
+                    .flat_map(|c| {
+                        c.side_a
+                            .audio_tracks()
+                            .chain(c.side_b.audio_tracks())
+                            .map(|m| m.file.clone())
+                    })
+                    .collect();
+                self.loudness.queue_many(paths);
             }
             self.missing_count = list_missing_files(&self.library.cassettes).len();
             self.save_library();
@@ -1220,6 +1254,11 @@ impl eframe::App for CassetteRetroApp {
                                             .pick_files()
                                         {
                                             self.handle_dropped_paths(files, None);
+                                        }
+                                    }
+                                    LibraryUiAction::OpenAddFolderDialog => {
+                                        if let Some(folders) = rfd::FileDialog::new().pick_folders() {
+                                            self.handle_dropped_paths(folders, None);
                                         }
                                     }
                                     LibraryUiAction::FindMissingFiles => self.run_missing_files_relocator(),

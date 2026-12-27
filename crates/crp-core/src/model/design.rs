@@ -278,6 +278,97 @@ impl Default for CassetteDesignModel {
 }
 
 impl CassetteDesignModel {
+    /// Picks a distinct design & color palette not yet used (or least used) among `existing_designs`,
+    /// cycling across all 12 `CassetteDesign` architectures and 24 curated retro palettes.
+    pub fn next_distinct(existing: &[&CassetteDesignModel]) -> Self {
+        // 12 base presets covering ALL 12 CassetteDesign variants
+        let base_order: &[CassetteDesign] = &[
+            CassetteDesign::Chrome90,
+            CassetteDesign::Rainbow,
+            CassetteDesign::CrystalClear,
+            CassetteDesign::GoldStudio,
+            CassetteDesign::TechGrid,
+            CassetteDesign::Sunburst90,
+            CassetteDesign::MetalPro,
+            CassetteDesign::Panorama80,
+            CassetteDesign::Diagonal90,
+            CassetteDesign::Neon90,
+            CassetteDesign::Basic,
+            CassetteDesign::Plain,
+        ];
+
+        // Count usage of each design so every new cassette picks the least-used design
+        let last_design = existing.last().map(|d| d.design);
+        let mut best_design = base_order[0];
+        let mut best_count = usize::MAX;
+        for &d in base_order {
+            let count = existing.iter().filter(|e| e.design == d).count();
+            // Avoid immediately repeating the previous cassette if tied
+            let penalty = usize::from(Some(d) == last_design);
+            let score = count * 2 + penalty;
+            if score < best_count {
+                best_count = score;
+                best_design = d;
+            }
+        }
+
+        // Rich bank of 24 curated retro palettes: (case_color, label0, label1, spool, text)
+        let palettes: &[(u32, u32, u32, u32, u32)] = &[
+            (0x22252A, 0xE8901C, 0xF5F1E6, 0xEAEAEA, 0x16181C), // Amber Chrome
+            (0x24262B, 0xF4EFE2, 0x2B2D34, 0xF0F0F0, 0x1C1E22), // Classic Cream
+            (0x9FB7CF, 0x2A78D4, 0xF4F6FA, 0xF2F2F2, 0x181B20), // Ice Crystal Blue
+            (0x1D1E22, 0xD4AF37, 0x2A2416, 0xF2E3B6, 0x191712), // Studio Gold
+            (0x303640, 0x22A88B, 0x181C22, 0xE6EAEF, 0xF4F7FA), // Smoked Teal
+            (0x2A2320, 0xE8B42E, 0xB83228, 0xF2EFE9, 0x1B1412), // Sunburst Warm
+            (0x8F9BA8, 0xD6453A, 0x1D2128, 0xECEFF4, 0xF6F7FA), // Metal Crimson
+            (0x282C34, 0x3E7BD6, 0xE67E22, 0xEFEFEF, 0x1A1D24), // Cobalt Panorama
+            (0x202226, 0xD94E4E, 0xF0E6D2, 0xF0F0F0, 0x181A1E), // Crimson Diagonal
+            (0x1A1B24, 0xFF3385, 0x00D4FF, 0xF5F5F5, 0xF4F4FA), // Synthwave Neon
+            (0x3B2F2F, 0xEDE0C8, 0xC85A32, 0xF4EDE0, 0x1E1714), // Vintage Espresso
+            (0x1F352E, 0xE5C158, 0xF2EFE8, 0xEFECE4, 0x14201B), // Racing Green
+            (0x36263A, 0xE06D94, 0xF3E9F5, 0xF0EAF2, 0x1F1622), // Plum Retro
+            (0x1D2B3A, 0x4CB5AE, 0xE8F1F2, 0xEAEFF2, 0x12202B), // Midnight Cyan
+            (0x4A2525, 0xF2A65A, 0xFAF3E8, 0xF5EFE6, 0x261515), // Burgundy Sunset
+            (0x2B303A, 0x7EB77F, 0xEFF5EE, 0xE8ECE8, 0x18211A), // Mint Studio
+            (0x7C8FA6, 0xE07A5F, 0xF4F1DE, 0xF7F5EE, 0x262933), // Terracotta Clear
+            (0x262421, 0xC9A227, 0xEFE7D3, 0xEDE6D6, 0x1A1814), // Ochre Brass
+            (0x1E2030, 0x9D6BFF, 0x38BDF8, 0xEDEFF8, 0xF5F7FF), // Violet Electric
+            (0x3A322C, 0xD9822B, 0xF7EBD9, 0xF2EAE0, 0x1E1915), // Burnt Orange
+            (0x212936, 0xE63946, 0xF1FAEE, 0xEDF2F4, 0x141B24), // Hi-Fi Red
+            (0x33383B, 0x56CFE1, 0x1E2226, 0xE0F4F7, 0xF2F8FA), // Glacier Grid
+            (0x3D2B1F, 0xF4D35E, 0xFAF0CA, 0xF5EED8, 0x211710), // Honey Tape
+            (0x252830, 0xF77F00, 0xEAE2B7, 0xF2EFE6, 0x181A1F), // Tangerine 80s
+        ];
+
+        // Pick a palette index that avoids colliding with existing (design, case_color, label0) tuples
+        let start_idx = existing.len() % palettes.len();
+        let mut chosen = palettes[start_idx];
+        for step in 0..palettes.len() {
+            let cand = palettes[(start_idx + step) % palettes.len()];
+            let cand_case = RgbColor::from_hex(cand.0);
+            let cand_l0 = RgbColor::from_hex(cand.1);
+            let duplicate = existing
+                .iter()
+                .any(|e| e.case_color == cand_case && e.label_color(0) == cand_l0);
+            if !duplicate {
+                chosen = cand;
+                break;
+            }
+        }
+
+        let (case_c, l0, l1, spool_c, text_c) = chosen;
+        Self {
+            design: best_design,
+            case_color: RgbColor::from_hex(case_c),
+            case_translucency: None,
+            label_colors: vec![RgbColor::from_hex(l0), RgbColor::from_hex(l1)],
+            spool_color: RgbColor::from_hex(spool_c),
+            text_color: RgbColor::from_hex(text_c),
+            header_font_family: "Arial".to_string(),
+            body_text_font_family: "Arial".to_string(),
+        }
+    }
+
     /// Deterministic pleasant preset palettes for newly created cassettes.
     pub fn random_preset(seed: usize) -> Self {
         let palettes: &[(CassetteDesign, u32, u32, u32, u32, u32)] = &[

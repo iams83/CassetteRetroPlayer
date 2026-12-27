@@ -14,6 +14,7 @@ pub enum LibraryUiAction {
     EditContent(usize),
     DeleteCassette(usize),
     OpenAddFilesDialog,
+    OpenAddFolderDialog,
     FindMissingFiles,
     ChangeColumns(i32),
 }
@@ -86,6 +87,9 @@ pub fn show_library_view(
                 }
 
                 ui.separator();
+                if ui.button(format!("+ {}", tr(lang, "Add folder..."))).clicked() {
+                    actions.push(LibraryUiAction::OpenAddFolderDialog);
+                }
                 let miss_lbl = if missing_count > 0 {
                     format!("{} ({missing_count})", tr(lang, "Find missing files..."))
                 } else {
@@ -293,7 +297,7 @@ pub fn show_library_view(
                                     if resp.clicked() {
                                         actions.push(LibraryUiAction::OpenAddFilesDialog);
                                     }
-                                    resp.on_hover_text("Click to browse audio files or drop files/playlists anywhere in the window");
+                                    resp.on_hover_text("Click to browse audio files, or drag & drop files, folders, or playlists anywhere in the window");
                                 }
                             }
                         });
