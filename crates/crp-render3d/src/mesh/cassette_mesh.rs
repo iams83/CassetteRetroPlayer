@@ -111,15 +111,6 @@ impl CassetteMesh {
             shell_fres,
             0.0,
         );
-        let mat_cavity = Material3D::new(
-            "inner_cavity",
-            RgbColor::from_hex(0x1B1C20).to_f32_rgb(),
-            1.0,
-            0.06,
-            16.0,
-            0.0,
-            0.0,
-        );
         let mat_label_a = Material3D::new("label_side_a", [1.0, 1.0, 1.0], 1.0, 0.04, 16.0, 0.01, 0.0)
             .with_texture(TextureSlot::LabelA);
         let mat_label_b = Material3D::new("label_side_b", [1.0, 1.0, 1.0], 1.0, 0.04, 16.0, 0.01, 0.0)
@@ -225,8 +216,7 @@ impl CassetteMesh {
 
         let mut mesh = Mesh3D::default();
 
-        // 1. Internal chassis rail & mechanics (opaque, never blocking viewing windows or spool holes)
-        build_internal_cavity(&mut mesh, mat_cavity);
+        // 1. Internal guide rollers & copper pressure pad (no blocking cavity box!)
         build_guide_rollers(&mut mesh, mat_roller, mat_roller_rib);
         build_pressure_pad(&mut mesh, mat_copper);
 
@@ -411,14 +401,50 @@ fn add_extruded_plate_face(
         ));
     }
     for tri in tris.chunks_exact(3) {
-        if normal_z >= 0.0 {
+        let (i0, i1, i2) = (tri[0], tri[1], tri[2]);
+        let (x0, y0) = (coords[2 * i0], coords[2 * i0 + 1]);
+        let (x1, y1) = (coords[2 * i1], coords[2 * i1 + 1]);
+        let (x2, y2) = (coords[2 * i2], coords[2 * i2 + 1]);
+        let cross_z = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+        let want_ccw = normal_z >= 0.0;
+        if (cross_z >= 0.0) == want_ccw {
             part.indices
-                .extend_from_slice(&[base + tri[0] as u32, base + tri[1] as u32, base + tri[2] as u32]);
+                .extend_from_slice(&[base + i0 as u32, base + i1 as u32, base + i2 as u32]);
         } else {
             part.indices
-                .extend_from_slice(&[base + tri[0] as u32, base + tri[2] as u32, base + tri[1] as u32]);
+                .extend_from_slice(&[base + i0 as u32, base + i2 as u32, base + i1 as u32]);
         }
     }
+}
+
+fn ring_signed_area(ring: &[[f32; 2]]) -> f32 {
+    let n = ring.len();
+    let mut area = 0.0f32;
+    for i in 0..n {
+        let j = (i + 1) % n;
+        area += ring[i][0] * ring[j][1] - ring[j][0] * ring[i][1];
+    }
+    area * 0.5
+}
+
+/// Emits inward-facing cutout wall lining a hole ring from `z0` to `z1`, regardless of ring CW/CCW order.
+fn add_hole_wall(part: &mut MeshPart, ring: &[[f32; 2]], z0: f32, z1: f32) {
+    let is_ccw = ring_signed_area(ring) > 0.0;
+    // For z1 > z0: CCW ring + flip_winding=true faces inward; CW ring + flip_winding=false faces inward.
+    let flip = if z1 >= z0 { is_ccw } else { !is_ccw };
+    add_ring_strip(part, ring, z0, ring, z1, flip);
+}
+
+/// Exact 4 lower capstan & alignment holes (2 round capstan holes + 2 rounded-square locator holes).
+fn trapezoid_hole_rings() -> Vec<Vec<[f32; 2]>> {
+    let pin_y = 241.5 - 455.0; // -213.5
+    let sq_y = 241.5 - 440.0; // -198.5
+    vec![
+        circle_ring(183.5, pin_y, 18.0, 20, false),
+        circle_ring(-183.5, pin_y, 18.0, 20, false),
+        rounded_rect_ring(104.5, sq_y, 15.0, 15.0, 8.0, 4),
+        rounded_rect_ring(-104.5, sq_y, 15.0, 15.0, 8.0, 4),
+    ]
 }
 
 /// Connects two closed rings `ring0` (at `z0`) and `ring1` (at `z1`) with smooth outward normals.
@@ -535,14 +561,6 @@ fn add_hollow_cylinder(
             );
         }
     }
-}
-
-fn build_internal_cavity(mesh: &mut Mesh3D, mat_cavity: Material3D) {
-    // Subtle slim dark internal lower chassis rail (sits below both spools & viewing windows,
-    // keeping viewing windows and spindle drive holes 100% open & consistent across 0%..100% translucency).
-    let mut cavity = MeshPart::new("inner_cavity", mat_cavity, DynamicTransform::Static, false);
-    add_box(&mut cavity, -330.0, 330.0, -215.0, -185.0, -24.0, 24.0);
-    mesh.add_part(cavity);
 }
 
 fn build_guide_rollers(mesh: &mut Mesh3D, mat_roller: Material3D, mat_rib: Material3D) {
@@ -931,6 +949,8 @@ fn build_main_shell(
             holes.push(circle_ring(SPOOL_X, SPOOL_Y, SPOOL_HOLE_R + 1.5, 24, false));
         }
     }
+    // Cut the 4 bottom capstan & locator holes cleanly through the main shell as well!
+    holes.extend(trapezoid_hole_rings());
 
     // Front (+Z) & Back (-Z) flat plates
     add_extruded_plate_face(&mut shell, &inner_bevel, &holes, Z_SHELL, 1.0);
@@ -941,9 +961,9 @@ fn build_main_shell(
     add_ring_strip(&mut shell, &outer, -Z_SHELL_BEVEL, &outer, Z_SHELL_BEVEL, false);
     add_ring_strip(&mut shell, &inner_bevel, -Z_SHELL, &outer, -Z_SHELL_BEVEL, false);
 
-    // Cutout inner walls (so spool holes & window openings have solid thickness!)
+    // Cutout inner walls with guaranteed inward normals
     for hole in &holes {
-        add_ring_strip(&mut shell, hole, -Z_SHELL, hole, Z_SHELL, true);
+        add_hole_wall(&mut shell, hole, -Z_SHELL, Z_SHELL);
     }
 
     mesh.add_part(shell);
@@ -977,13 +997,8 @@ fn build_trapezoid(mesh: &mut Mesh3D, mat_trap: Material3D, translucent: bool) {
         [220.0, -SHELL_HALF_H + 87.0],
         [-220.0, -SHELL_HALF_H + 87.0],
     ];
-    // Iconic capstan & locator holes
-    let holes = vec![
-        circle_ring(-150.0, -SHELL_HALF_H + 42.0, 17.0, 16, false),
-        circle_ring(150.0, -SHELL_HALF_H + 42.0, 17.0, 16, false),
-        circle_ring(-82.0, -SHELL_HALF_H + 54.0, 12.0, 14, false),
-        circle_ring(82.0, -SHELL_HALF_H + 54.0, 12.0, 14, false),
-    ];
+    // Iconic 4 capstan & locator holes matching main_shell cutouts
+    let holes = trapezoid_hole_rings();
 
     // Front raised trapezoid
     add_extruded_plate_face(&mut trap, &inner, &holes, Z_TRAP, 1.0);
@@ -992,9 +1007,10 @@ fn build_trapezoid(mesh: &mut Mesh3D, mat_trap: Material3D, translucent: bool) {
     add_extruded_plate_face(&mut trap, &inner, &holes, -Z_TRAP, -1.0);
     add_ring_strip(&mut trap, &inner, -Z_TRAP, &outer, -Z_SHELL, false);
 
-    // Capstan hole inner walls
+    // Capstan hole inner bevel walls from shell face to trapezoid plateau (no overlap inside shell!)
     for hole in &holes {
-        add_ring_strip(&mut trap, hole, -Z_TRAP, hole, Z_TRAP, true);
+        add_hole_wall(&mut trap, hole, Z_SHELL, Z_TRAP);
+        add_hole_wall(&mut trap, hole, -Z_TRAP, -Z_SHELL);
     }
 
     mesh.add_part(trap);
