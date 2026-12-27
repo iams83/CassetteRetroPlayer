@@ -13,6 +13,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 import javax.swing.JFrame;
 import javax.swing.JMenuItem;
@@ -33,15 +35,18 @@ import org.jaudiotagger.tag.TagException;
 
 import iamd.cassetteplayer.audio.AudioFormats;
 import iamd.cassetteplayer.audio.Loudness;
+import iamd.cassetteplayer.audio.MechanicSounds;
 import iamd.cassetteplayer.model.CassetteLibraryDataModel;
 import iamd.cassetteplayer.model.CassettePlayerDataModel;
 import iamd.cassetteplayer.model.CassettePlayerDataModel.Status;
+import iamd.cassetteplayer.model.DeckSettings;
 import iamd.cassetteplayer.serialize.CassetteLibrarySerialization;
 import iamd.cassetteplayer.ui.CassetteContentEditorWidget;
 import iamd.cassetteplayer.ui.CassetteDesignEditorWidget;
 import iamd.cassetteplayer.ui.CassettePlayerButtonWidget;
 import iamd.cassetteplayer.ui.CassettePlayerWidget;
 import iamd.cassetteplayer.ui.CustomJToggleButton;
+import iamd.cassetteplayer.ui.DeckPanel;
 import iamd.cassetteplayer.ui.MainWindow;
 import iamd.cassetteplayer.ui.MainWindow.CardPanel;
 import iamd.ui.ErrorMessage;
@@ -50,31 +55,35 @@ import net.iharder.dnd.FileDrop;
 
 public class Main
 {
-	private static final String VERSION = "0.1.2";
+    private static final String VERSION = "0.1.2";
 
-    static public void main(String[] args) throws IOException
+    /** Strong reference so java.util.logging does not GC and reset the log level. */
+    private static final Logger JAUDIOTAGGER_LOGGER = Logger.getLogger("org.jaudiotagger");
+
+    /**
+     * Contributed by ro0tf1sh: connects the window, the transport and the deck.
+     */
+    static public FileDrop.Listener wire(final MainWindow main, final CassetteLibraryDataModel libraryDataModel, final CassettePlayerDataModel playerDataModel)
     {
-        if (System.getProperty("os.name", "").startsWith("Windows"))
+        final MechanicSounds sounds = main.mechanicSounds;
+
+        // Contributed by ro0tf1sh: noises of the mechanism, track search and auto reverse
+        sounds.setEnabled(main.deckSettings.isSounds());
+        Loudness.setEnabled(main.deckSettings.isLevelling());
+
+        /** Frame the track search winds to, -1 while nobody searches. */
+        final int[] searchTarget = { -1 };
+        /** How often the deck has turned the tape by itself since play was pressed. */
+        final int[] reversals = { 0 };
+
+        playerDataModel.addListener(new CassettePlayerDataModel.Listener()
         {
-            try
+            @Override
+            public void onMasterGainChanged(int masterGainPercentage)
             {
-                UIManager.setLookAndFeel("com.sun.java.swing.plaf.windows.WindowsLookAndFeel");
+                sounds.setMasterGain(masterGainPercentage);
             }
-            catch (ClassNotFoundException | InstantiationException
-                    | IllegalAccessException | UnsupportedLookAndFeelException e1)
-            {
-                e1.printStackTrace();
-            }
-        }
-
-        // Contributed by ro0tf1sh: silence noisy per-file INFO logs from jaudiotagger
-        java.util.logging.Logger.getLogger("org.jaudiotagger").setLevel(java.util.logging.Level.SEVERE);
-
-        CassetteLibraryDataModel libraryDataModel = new CassetteLibraryDataModel();
-
-        CassettePlayerDataModel playerDataModel = new CassettePlayerDataModel();
-        
-        MainWindow main = new MainWindow(libraryDataModel, playerDataModel);
+        });
 
         FileDrop.Listener fileDropListener = new FileDrop.Listener()
         {
@@ -84,9 +93,9 @@ public class Main
                 try
                 {
                     playerDataModel.setStatus(CassettePlayerDataModel.Status.STOP);
-                    
+
                     Cassette currentCassette = libraryDataModel.getCurrentCassette();
-                    
+
                     if (currentCassette != null)
                     {
                         main.playerButtonWidget.playClick();
@@ -94,7 +103,7 @@ public class Main
                     }
 
                     ArrayList<File> audioFileList = new ArrayList<File>();
-                    
+
                     // Contributed by ro0tf1sh: playlists become cassettes of their own, a pair "... A" / "... B"
                     // becomes one cassette with both sides. Everything else dropped together becomes one cassette.
                     ArrayList<String> skipped = new ArrayList<String>();
@@ -135,7 +144,7 @@ public class Main
 
                     for (File file : audioFiles)
                         this.processDroppedFile(audioFileList, file);
-                    
+
                     if (!audioFileList.isEmpty())
                         libraryDataModel.addCassette(new Cassette(playerDataModel, audioFileList.toArray(new File[0])));
 
@@ -166,7 +175,7 @@ public class Main
                 }
             }
         };
-        
+
         if (!java.awt.GraphicsEnvironment.isHeadless())
             new FileDrop(main.libraryWidget, fileDropListener);
 
@@ -184,39 +193,39 @@ public class Main
                 if (e != null && e.isPopupTrigger())
                 {
                     JPopupMenu menu = new JPopupMenu();
-                    
+
                     JMenuItem editDesignMenuItem = new JMenuItem(Texts.t("Edit case design..."));
                     JMenuItem editContentMenuItem = new JMenuItem(Texts.t("Edit content..."));
                     JMenuItem deleteMenuItem = new JMenuItem(Texts.t("Delete"));
-                    
+
                     menu.add(editDesignMenuItem);
-                    
+
                     editDesignMenuItem.addActionListener(new ActionListener()
                     {
                         @Override
                         public void actionPerformed(ActionEvent e)
                         {
                             main.designEditorWidget.setCassette(cassette);
-                            
+
                             main.selectPanel(CardPanel.DESIGN_EDITOR);
                         }
                     });
 
                     menu.add(editContentMenuItem);
-                    
+
                     editContentMenuItem.addActionListener(new ActionListener()
                     {
                         @Override
                         public void actionPerformed(ActionEvent e)
                         {
                             main.contentEditorWidget.setCassette(cassette);
-                            
+
                             main.selectPanel(CardPanel.CONTENT_EDITOR);
                         }
                     });
-                    
+
                     menu.add(deleteMenuItem);
-                    
+
                     deleteMenuItem.addActionListener(new ActionListener()
                     {
                         @Override
@@ -225,30 +234,32 @@ public class Main
                             libraryDataModel.removeCassette(cassette);
                         }
                     });
-                    
+
                     menu.show(e.getComponent(), e.getX(), e.getY());
                 }
                 else
                 {
-                	playerDataModel.setStatus(Status.STOP);
-                	
-                    main.playerWidget.setCassete(cassette);
+                    playerDataModel.setStatus(Status.STOP);
+
+                    sounds.play(MechanicSounds.Sound.INSERT);
+
                     // Contributed by ro0tf1sh: measure tracks of the active cassette first
                     measureLoudness(libraryDataModel, cassette);
-                    
+
+                    main.playerWidget.setCassete(cassette);
+
                     if (!playerDataModel.setMasterGain(main.playerWidget.masterGainWidget.slider.getValue()))
                     {
                         main.playerWidget.masterGainWidget.slider.setValue(100);
 
                         main.masterVolumeError.setVisible(true);
-
                     }
-                    
+
                     main.selectPanel(CardPanel.PLAYER);
                 }
             }
         });
-        
+
         Timer rewinder = new Timer(30, new ActionListener()
         {
             @Override
@@ -257,10 +268,12 @@ public class Main
                 try
                 {
                     Cassette currentCassette = libraryDataModel.getCurrentCassette();
-                    
+
                     if (currentCassette == null)
                         return;
-                    
+
+                    boolean found = false;
+
                     if (playerDataModel.getStatus() == CassettePlayerDataModel.Status.FFWD)
                     {
                         for (int i = 0; i < 20; i ++)
@@ -271,10 +284,19 @@ public class Main
                                     main.playerButtonWidget.playClick();
                                 break;
                             }
+
+                            if (searchTarget[0] >= 0 && currentCassette.getCurrentFrame() >= searchTarget[0])
+                            {
+                                found = true;
+                                break;
+                            }
                         }
                     }
                     else if (playerDataModel.getStatus() == CassettePlayerDataModel.Status.RWND)
                     {
+                        // Contributed by ro0tf1sh: memory stop (only when rewinding from past 000, not during track search)
+                        boolean memory = main.deckSettings.isMemoryStop() && searchTarget[0] < 0 && main.deckPanel.getCounterUnwrapped() > 0;
+
                         for (int i = 0; i < 20; i ++)
                         {
                             if (!currentCassette.rwnd())
@@ -283,7 +305,31 @@ public class Main
                                     main.playerButtonWidget.playClick();
                                 break;
                             }
+
+                            if (memory && main.deckPanel.getCounterUnwrapped() <= 0)
+                            {
+                                main.playerButtonWidget.doClick(Status.STOP);
+                                break;
+                            }
+
+                            if (searchTarget[0] >= 0 && currentCassette.getCurrentFrame() <= searchTarget[0])
+                            {
+                                found = true;
+                                break;
+                            }
                         }
+                    }
+
+                    Status status = playerDataModel.getStatus();
+
+                    sounds.setWinding(!found && (status == Status.FFWD || status == Status.RWND));
+
+                    // Contributed by ro0tf1sh: track search arrived at target -> start playback
+                    if (found)
+                    {
+                        searchTarget[0] = -1;
+
+                        main.playerButtonWidget.doClick(Status.PLAY);
                     }
                 }
                 catch (JavaLayerException | IOException | InterruptedException e1)
@@ -291,47 +337,89 @@ public class Main
                     ErrorMessage.showErrorMessage(e1);
                 }
             }
-        });
-        
+        })
+        {
+            @Override
+            public void stop()
+            {
+                super.stop();
+
+                sounds.setWinding(false);
+            }
+        };
+
         main.playerWidget.addListener(new CassettePlayerWidget.Listener()
         {
             @Override
             public void autoStop()
             {
+                Cassette cassette = libraryDataModel.getCurrentCassette();
+                DeckSettings.AutoReverse autoReverse = main.deckSettings.getAutoReverse();
+
+                searchTarget[0] = -1;
+
+                // Contributed by ro0tf1sh: auto reverse (only at end of tape while playing, never after winding)
+                if (cassette != null && playerDataModel.getStatus() == Status.PLAY
+                        && cassette.getTotalFrameCount() > 0 && cassette.getCurrentFrame() >= cassette.getTotalFrameCount()
+                        && (autoReverse == DeckSettings.AutoReverse.LOOP || (autoReverse == DeckSettings.AutoReverse.ONCE && reversals[0] < 1)))
+                {
+                    reversals[0] ++;
+
+                    try
+                    {
+                        cassette.stop();
+                        cassette.reverse();
+
+                        main.playerWidget.setCassete(cassette);
+
+                        sounds.play(MechanicSounds.Sound.REVERSE);
+
+                        // A side with nothing playable on it: stop instead of turning forever
+                        if (cassette.play())
+                            return;
+                    }
+                    catch (IOException | InterruptedException | JavaLayerException e1)
+                    {
+                        ErrorMessage.showErrorMessage(e1);
+                    }
+                }
+
+                sounds.play(MechanicSounds.Sound.AUTO_STOP);
+
                 main.playerButtonWidget.playClick();
-                
+
                 playerDataModel.setStatus(Status.STOP);
-                
+
                 main.playerButtonWidget.popAllButtons();
             }
 
-			@Override
-			public void onCassetteClicked(MouseEvent e)
-			{
-				if (e.isPopupTrigger())
-				{
-					JPopupMenu menu = new JPopupMenu();
-	                
-	                JMenuItem editDesignMenuItem = new JMenuItem("Edit case design...");
-	                
-	                menu.add(editDesignMenuItem);
-	                
-	                editDesignMenuItem.addActionListener(new ActionListener()
-	                {
-	                    @Override
-	                    public void actionPerformed(ActionEvent e)
-	                    {
-	                        main.designEditorWidget.setCassette(libraryDataModel.getCurrentCassette());
-	                        
-	                        main.selectPanel(CardPanel.DESIGN_EDITOR);
-	                    }
-	                });
-	                
-	                menu.show(e.getComponent(), e.getX(), e.getY());
-				}
+            @Override
+            public void onCassetteClicked(MouseEvent e)
+            {
+                if (e.isPopupTrigger())
+                {
+                    JPopupMenu menu = new JPopupMenu();
+
+                    JMenuItem editDesignMenuItem = new JMenuItem(Texts.t("Edit case design..."));
+
+                    menu.add(editDesignMenuItem);
+
+                    editDesignMenuItem.addActionListener(new ActionListener()
+                    {
+                        @Override
+                        public void actionPerformed(ActionEvent e)
+                        {
+                            main.designEditorWidget.setCassette(libraryDataModel.getCurrentCassette());
+
+                            main.selectPanel(CardPanel.DESIGN_EDITOR);
+                        }
+                    });
+
+                    menu.show(e.getComponent(), e.getX(), e.getY());
+                }
             }
         });
-        
+
         main.playerWidget.masterGainWidget.slider.addChangeListener(new ChangeListener()
         {
             @Override
@@ -342,31 +430,34 @@ public class Main
                     main.playerWidget.masterGainWidget.slider.setValue(100);
 
                     main.masterVolumeError.setVisible(true);
-
                 }
             }
         });
-        
+
         main.playerButtonWidget.addListener(new CassettePlayerButtonWidget.Listener()
         {
             @Override
             public void onButtonClicked(Status status)
             {
+                // Contributed by ro0tf1sh: any transport key ends track search; play resets auto-reverse cycle
+                searchTarget[0] = -1;
+
+                if (status == Status.PLAY)
+                    reversals[0] = 0;
+
                 try
                 {
                     if (!main.playerButtonWidget.isPaused())
                     {
                         Cassette currentCassette = libraryDataModel.getCurrentCassette();
-                        
-                        currentCassette.debug();
-                        
+
                         playerDataModel.setStatus(status);
-                        
+
                         if (status == CassettePlayerDataModel.Status.PLAY)
                             currentCassette.play();
                         else
                             currentCassette.stop();
-                        
+
                         if (status == CassettePlayerDataModel.Status.RWND || status == CassettePlayerDataModel.Status.FFWD)
                             rewinder.start();
                         else
@@ -397,22 +488,24 @@ public class Main
                 try
                 {
                     Cassette currentCassette = libraryDataModel.getCurrentCassette();
-                    
+
+                    searchTarget[0] = -1;
+
                     if (playerDataModel.getStatus() == Status.STOP)
                     {
                         JToggleButton button = main.playerButtonWidget.getPressedButton();
-                        
+
                         main.playerButtonWidget.popAllButtons();
-                        
+
                         if (button != null)
                             button.doClick();
                     }
                     else
                     {
                         playerDataModel.setStatus(Status.STOP);
-                        
+
                         currentCassette.stop();
-                        
+
                         rewinder.stop();
                     }
                 }
@@ -421,20 +514,24 @@ public class Main
                     ErrorMessage.showErrorMessage(e1);
                 }
             }
-            
+
             @Override
             public void onEjectClicked()
             {
                 try
                 {
                     Cassette currentCassette = libraryDataModel.getCurrentCassette();
-                    
+
                     playerDataModel.setStatus(Status.MENU);
-                    
+
+                    searchTarget[0] = -1;
+                    sounds.play(MechanicSounds.Sound.EJECT);
+                    main.playerWidget.setCaseShown(false);
+
                     currentCassette.stop();
-                    
+
                     rewinder.stop();
-                    
+
                     SwingUtilities.invokeLater(new Runnable()
                     {
                         @Override
@@ -443,9 +540,9 @@ public class Main
                             main.playerButtonWidget.popAllButtons();
                         }
                     });
-                    
+
                     main.playerWidget.setCassete(null);
-                    
+
                     main.selectPanel(CardPanel.LIBRARY);
                 }
                 catch (IOException | InterruptedException e1)
@@ -460,11 +557,11 @@ public class Main
                 try
                 {
                     Cassette currentCassette = libraryDataModel.getCurrentCassette();
-                    
+
                     playerDataModel.setStatus(Status.STOP);
-                    
+
                     currentCassette.stop();
-                    
+
                     rewinder.stop();
 
                     SwingUtilities.invokeLater(new Runnable()
@@ -475,9 +572,12 @@ public class Main
                             main.playerButtonWidget.popAllButtons();
                         }
                     });
-                    
+
                     currentCassette.reverse();
-                    
+
+                    searchTarget[0] = -1;
+                    sounds.play(MechanicSounds.Sound.REVERSE);
+
                     main.playerWidget.setCassete(currentCassette);
                 }
                 catch (IOException | InterruptedException e1)
@@ -485,18 +585,86 @@ public class Main
                     ErrorMessage.showErrorMessage(e1);
                 }
             }
-
         });
-        
+
+        main.deckPanel.addListener(new DeckPanel.Listener()
+        {
+            @Override
+            public void onSearchTrack(int direction)
+            {
+                Cassette cassette = libraryDataModel.getCurrentCassette();
+
+                if (cassette == null)
+                    return;
+
+                CassetteSide side = cassette.getCurrentCassetteSide();
+                int frame = cassette.getCurrentFrame();
+                int index = side.getTrackIndexAt(frame);
+                int target;
+
+                if (direction > 0)
+                {
+                    // Nothing to find behind the last piece of music
+                    if (index + 1 >= side.getAudioPlayers().size() || side.getAudioPlayers().get(index + 1).file == null)
+                        return;
+
+                    target = side.getTrackStartFrame(index + 1);
+                }
+                else
+                {
+                    int start = side.getTrackStartFrame(index);
+                    double secondsIntoTrack = (frame - start) * side.getAudioPlayers().get(index).getFrameSeconds();
+
+                    // First back to the start of this track, from there to the one before
+                    target = secondsIntoTrack > 3 || index == 0 ? start : side.getTrackStartFrame(index - 1);
+                }
+
+                if (main.playerButtonWidget.isPaused())
+                    main.playerButtonWidget.togglePause();
+
+                if (target == frame)
+                {
+                    main.playerButtonWidget.doClick(Status.PLAY);
+                    return;
+                }
+
+                main.playerButtonWidget.doClick(target > frame ? Status.FFWD : Status.RWND);
+
+                // After the click: every transport key clears the target
+                searchTarget[0] = target;
+            }
+
+            @Override
+            public void onSettingsChanged()
+            {
+                sounds.setEnabled(main.deckSettings.isSounds());
+                Loudness.setEnabled(main.deckSettings.isLevelling());
+                measureLoudness(libraryDataModel, libraryDataModel.getCurrentCassette());
+                measureLoudness(libraryDataModel, null);
+            }
+
+            @Override
+            public void onKeyPressed()
+            {
+                main.playerButtonWidget.playClick();
+            }
+
+            @Override
+            public void onCaseKey()
+            {
+                main.playerWidget.setCaseShown(!main.playerWidget.isCaseShown());
+            }
+        });
+
         main.designEditorWidget.addListener(new CassetteDesignEditorWidget.Listener()
         {
             @Override
             public void onLeave()
             {
-            	if (playerDataModel.getStatus() == Status.MENU)
-            		main.selectPanel(CardPanel.LIBRARY);
-            	else
-            		main.selectPanel(CardPanel.PLAYER);
+                if (playerDataModel.getStatus() == Status.MENU)
+                    main.selectPanel(CardPanel.LIBRARY);
+                else
+                    main.selectPanel(CardPanel.PLAYER);
             }
         });
 
@@ -505,127 +673,14 @@ public class Main
             @Override
             public void onLeave()
             {
-            	if (playerDataModel.getStatus() == Status.MENU)
-            		main.selectPanel(CardPanel.LIBRARY);
-            	else
-            		main.selectPanel(CardPanel.PLAYER);
+                if (playerDataModel.getStatus() == Status.MENU)
+                    main.selectPanel(CardPanel.LIBRARY);
+                else
+                    main.selectPanel(CardPanel.PLAYER);
             }
         });
-        
-        CassetteLibrarySerialization.open(playerDataModel, libraryDataModel);
-        measureLoudness(libraryDataModel, null);
-        
-        main.selectPanel(CardPanel.LIBRARY);
-        
-        JFrame frame = new JFrame("Cassette Retro Player " + VERSION);
-        frame.setIconImage(CassettePainter.CASSETTE_IMAGE);
-        frame.setSize(new Dimension(800, 800));
-        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        frame.setLocationByPlatform(true);
-        frame.add(main);
-        frame.setVisible(true);
-        
-        frame.addWindowListener(new WindowAdapter()
-        {
-            @Override
-            public void windowClosing(WindowEvent e)
-            {
-                CassetteLibrarySerialization.save(libraryDataModel);
-            }
-        });
-        
-        frame.addKeyListener(new KeyAdapter()
-        {
-			@Override
-			public void keyReleased(KeyEvent e)
-			{
-				if (main.getSelectedPanel() == CardPanel.PLAYER)
-				{
-					if (e.getKeyCode() == KeyEvent.VK_ESCAPE)
-					{
-						if (main.playerButtonWidget.isButtonPressed(Status.PLAY))
-							main.playerButtonWidget.doClick(Status.STOP);
-						else
-							main.playerButtonWidget.eject();
-					}
-					if (e.getKeyCode() == KeyEvent.VK_BACK_SPACE)
-					{
-						if (!main.playerButtonWidget.isButtonPressed(Status.PLAY))
-							main.playerButtonWidget.eject();
-					}
-					if (e.getKeyCode() == KeyEvent.VK_SPACE)
-					{
-						if (main.playerButtonWidget.isButtonPressed(Status.PLAY))
-							main.playerButtonWidget.doClick(Status.STOP);
-						else
-							main.playerButtonWidget.doClick(Status.PLAY);
-	
-						if (main.playerButtonWidget.isPaused())
-							main.playerButtonWidget.togglePause();
-					}
-					else if (e.getKeyCode() == KeyEvent.VK_LEFT)
-					{
-						main.playerButtonWidget.doClick(Status.RWND);
-						
-						if (main.playerButtonWidget.isPaused())
-							main.playerButtonWidget.togglePause();
-					}
-					else if (e.getKeyCode() == KeyEvent.VK_RIGHT)
-					{
-						main.playerButtonWidget.doClick(Status.FFWD);
-						
-						if (main.playerButtonWidget.isPaused())
-							main.playerButtonWidget.togglePause();
-					}
-				}
-				else if (main.getSelectedPanel() == CardPanel.LIBRARY)
-				{
-					if (e.getKeyCode() == KeyEvent.VK_ENTER)
-					{
-						main.libraryWidget.openCurrentCassette();
-					}
-					else if (e.getKeyCode() == KeyEvent.VK_LEFT)
-					{
-						main.libraryWidget.selectAnotherCassette(-1, 0);
-					}
-					else if (e.getKeyCode() == KeyEvent.VK_RIGHT)
-					{
-						main.libraryWidget.selectAnotherCassette(1, 0);
-					}
-					else if (e.getKeyCode() == KeyEvent.VK_UP)
-					{
-						main.libraryWidget.selectAnotherCassette(0, -1);
-					}
-					else if (e.getKeyCode() == KeyEvent.VK_DOWN)
-					{
-						main.libraryWidget.selectAnotherCassette(0, 1);
-					}
 
-					// Press insert to view properties
-				}
-			}
-		});
-        
-        if (args.length == 1)
-    	{
-        	File file = new File(args[0]);
-        	
-        	if (file.isDirectory())
-        	{
-        		if (!main.libraryWidget.selectCassetteFromFolder(file))
-        		{
-        			fileDropListener.filesDropped(new File[] { file });
-
-        			main.libraryWidget.selectLastCassette();
-        		}
-        		
-        		main.libraryWidget.openCurrentCassette();
-        	}
-    	}
-        
-        frame.setMinimumSize(new Dimension(
-                7 * CustomJToggleButton.BUTTON_IMAGE.getWidth(),
-                7 * CustomJToggleButton.BUTTON_IMAGE.getHeight()));
+        return fileDropListener;
     }
 
     /**
@@ -648,5 +703,155 @@ public class Main
         }
 
         Loudness.request(files, first != null);
+    }
+
+    static public void main(String[] args) throws IOException
+    {
+        if (System.getProperty("os.name", "").startsWith("Windows"))
+        {
+            try
+            {
+                UIManager.setLookAndFeel("com.sun.java.swing.plaf.windows.WindowsLookAndFeel");
+            }
+            catch (ClassNotFoundException | InstantiationException
+                    | IllegalAccessException | UnsupportedLookAndFeelException e1)
+            {
+                e1.printStackTrace();
+            }
+        }
+
+        // Contributed by ro0tf1sh: silence noisy per-file INFO logs from jaudiotagger
+        JAUDIOTAGGER_LOGGER.setLevel(Level.SEVERE);
+
+        CassetteLibraryDataModel libraryDataModel = new CassetteLibraryDataModel();
+        CassettePlayerDataModel playerDataModel = new CassettePlayerDataModel();
+        MainWindow main = new MainWindow(libraryDataModel, playerDataModel);
+
+        FileDrop.Listener fileDropListener = wire(main, libraryDataModel, playerDataModel);
+
+        CassetteLibrarySerialization.open(playerDataModel, libraryDataModel);
+        measureLoudness(libraryDataModel, null);
+
+        main.selectPanel(CardPanel.LIBRARY);
+
+        JFrame frame = new JFrame("Cassette Retro Player " + VERSION);
+        frame.setIconImage(CassettePainter.CASSETTE_IMAGE);
+        frame.setSize(new Dimension(800, 800));
+        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        frame.setLocationByPlatform(true);
+        frame.add(main);
+        frame.setVisible(true);
+
+        frame.addWindowListener(new WindowAdapter()
+        {
+            @Override
+            public void windowClosing(WindowEvent e)
+            {
+                CassetteLibrarySerialization.save(libraryDataModel);
+            }
+        });
+
+        frame.addKeyListener(new KeyAdapter()
+        {
+            @Override
+            public void keyReleased(KeyEvent e)
+            {
+                if (main.getSelectedPanel() == CardPanel.PLAYER)
+                {
+                    if (e.getKeyCode() == KeyEvent.VK_ESCAPE)
+                    {
+                        if (main.playerButtonWidget.isButtonPressed(Status.PLAY))
+                            main.playerButtonWidget.doClick(Status.STOP);
+                        else
+                            main.playerButtonWidget.eject();
+                    }
+                    if (e.getKeyCode() == KeyEvent.VK_BACK_SPACE)
+                    {
+                        if (!main.playerButtonWidget.isButtonPressed(Status.PLAY))
+                            main.playerButtonWidget.eject();
+                    }
+                    if (e.getKeyCode() == KeyEvent.VK_SPACE)
+                    {
+                        if (main.playerButtonWidget.isButtonPressed(Status.PLAY))
+                            main.playerButtonWidget.doClick(Status.STOP);
+                        else
+                            main.playerButtonWidget.doClick(Status.PLAY);
+
+                        if (main.playerButtonWidget.isPaused())
+                            main.playerButtonWidget.togglePause();
+                    }
+                    else if (e.getKeyCode() == KeyEvent.VK_LEFT)
+                    {
+                        main.playerButtonWidget.doClick(Status.RWND);
+
+                        if (main.playerButtonWidget.isPaused())
+                            main.playerButtonWidget.togglePause();
+                    }
+                    else if (e.getKeyCode() == KeyEvent.VK_RIGHT)
+                    {
+                        main.playerButtonWidget.doClick(Status.FFWD);
+
+                        if (main.playerButtonWidget.isPaused())
+                            main.playerButtonWidget.togglePause();
+                    }
+                    else if (e.getKeyCode() == KeyEvent.VK_PAGE_DOWN || e.getKeyCode() == KeyEvent.VK_PAGE_UP)
+                    {
+                        main.deckPanel.press(e.getKeyCode() == KeyEvent.VK_PAGE_DOWN ? "Track search forward" : "Track search back");
+                    }
+                    else if (e.getKeyCode() == KeyEvent.VK_I || e.getKeyCode() == KeyEvent.VK_INSERT)
+                    {
+                        main.playerWidget.setCaseShown(!main.playerWidget.isCaseShown());
+                    }
+                    else if (e.getKeyCode() == KeyEvent.VK_0 || e.getKeyCode() == KeyEvent.VK_NUMPAD0)
+                    {
+                        main.deckPanel.resetCounter();
+                    }
+                }
+                else if (main.getSelectedPanel() == CardPanel.LIBRARY)
+                {
+                    if (e.getKeyCode() == KeyEvent.VK_ENTER)
+                    {
+                        main.libraryWidget.openCurrentCassette();
+                    }
+                    else if (e.getKeyCode() == KeyEvent.VK_LEFT)
+                    {
+                        main.libraryWidget.selectAnotherCassette(-1, 0);
+                    }
+                    else if (e.getKeyCode() == KeyEvent.VK_RIGHT)
+                    {
+                        main.libraryWidget.selectAnotherCassette(1, 0);
+                    }
+                    else if (e.getKeyCode() == KeyEvent.VK_UP)
+                    {
+                        main.libraryWidget.selectAnotherCassette(0, -1);
+                    }
+                    else if (e.getKeyCode() == KeyEvent.VK_DOWN)
+                    {
+                        main.libraryWidget.selectAnotherCassette(0, 1);
+                    }
+                }
+            }
+        });
+
+        if (args.length == 1)
+        {
+            File file = new File(args[0]);
+
+            if (file.isDirectory())
+            {
+                if (!main.libraryWidget.selectCassetteFromFolder(file))
+                {
+                    fileDropListener.filesDropped(new File[] { file });
+
+                    main.libraryWidget.selectLastCassette();
+                }
+
+                main.libraryWidget.openCurrentCassette();
+            }
+        }
+
+        frame.setMinimumSize(new Dimension(
+                7 * CustomJToggleButton.BUTTON_IMAGE.getWidth(),
+                7 * CustomJToggleButton.BUTTON_IMAGE.getHeight()));
     }
 }

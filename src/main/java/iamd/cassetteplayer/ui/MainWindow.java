@@ -1,6 +1,12 @@
 package iamd.cassetteplayer.ui;
 
 import iamd.cassetteplayer.Texts;
+import iamd.cassetteplayer.audio.MechanicSounds;
+import iamd.cassetteplayer.audio.TapeMachine;
+import iamd.cassetteplayer.model.CassetteLibraryDataModel;
+import iamd.cassetteplayer.model.CassettePlayerDataModel;
+import iamd.cassetteplayer.model.DeckSettings;
+import iamd.ui.BorderListPanelGenerator;
 
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
@@ -8,10 +14,6 @@ import java.awt.Color;
 import java.io.IOException;
 
 import javax.swing.JPanel;
-
-import iamd.cassetteplayer.model.CassetteLibraryDataModel;
-import iamd.cassetteplayer.model.CassettePlayerDataModel;
-import iamd.ui.BorderListPanelGenerator;
 
 @SuppressWarnings("serial")
 public class MainWindow extends JPanel
@@ -29,6 +31,11 @@ public class MainWindow extends JPanel
     final public CassetteContentEditorWidget contentEditorWidget;
     final public CassettePlayerButtonWidget playerButtonWidget;
     final public TipJLabel masterVolumeError;
+    // Contributed by ro0tf1sh: deck front panel, settings, mechanic sounds and tape machine remote
+    final public DeckSettings deckSettings = new DeckSettings();
+    final public DeckPanel deckPanel;
+    final public MechanicSounds mechanicSounds = new MechanicSounds();
+    final public TapeMachine tapeMachine = TapeMachine.locate();
 
     public MainWindow(CassetteLibraryDataModel libraryDataModel, CassettePlayerDataModel playerDataModel) throws IOException
     {
@@ -39,6 +46,8 @@ public class MainWindow extends JPanel
         this.designEditorWidget = new CassetteDesignEditorWidget(libraryDataModel);
         this.contentEditorWidget = new CassetteContentEditorWidget(libraryDataModel);
         this.playerButtonWidget = new CassettePlayerButtonWidget(playerDataModel);
+        this.deckPanel = new DeckPanel(libraryDataModel, playerDataModel, this.deckSettings, this.tapeMachine);
+        this.deckPanel.setCaseShown(() -> this.playerWidget.isCaseShown());
 
         JPanel libraryPanelContainerGenerator = new JPanel(new BorderLayout());
         libraryPanelContainerGenerator.add(this.libraryWidget);
@@ -50,7 +59,10 @@ public class MainWindow extends JPanel
 
         JPanel playerPanel = new JPanel(new BorderLayout());
         playerPanel.add(playerPanelContainerGenerator.extractPanel(this.playerWidget));
-        playerPanel.add(this.playerButtonWidget, BorderLayout.SOUTH);
+        JPanel deck = new JPanel(new BorderLayout());
+        deck.add(this.deckPanel, BorderLayout.NORTH);
+        deck.add(this.playerButtonWidget, BorderLayout.SOUTH);
+        playerPanel.add(deck, BorderLayout.SOUTH);
         
         this.masterVolumeError.setVisible(false);
         
