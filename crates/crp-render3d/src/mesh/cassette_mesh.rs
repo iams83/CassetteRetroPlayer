@@ -879,10 +879,13 @@ fn build_screws(mesh: &mut Mesh3D, mat_screw: Material3D, mat_slot: Material3D) 
     let mut heads = MeshPart::new("screws", mat_screw, DynamicTransform::Static, false);
     let mut slots = MeshPart::new("screw_slots", mat_slot, DynamicTransform::Static, false);
 
-    for [sx, sy] in SCREW_CENTERS {
+    for (idx, &[sx, sy]) in SCREW_CENTERS.iter().enumerate() {
+        // Center bottom screw (idx == 0) sits on the raised trapezoid plateau (Z_TRAP);
+        // the 4 corner screws sit on the main shell face (Z_SHELL).
+        let z_surface = if idx == 0 { Z_TRAP } else { Z_SHELL };
         for sign in [1.0f32, -1.0f32] {
-            let z_base = sign * (Z_SHELL - 1.5);
-            let z_top = sign * (Z_SHELL + 1.2);
+            let z_base = sign * (z_surface - 1.5);
+            let z_top = sign * (z_surface + 1.2);
             let (z0, z1) = if sign > 0.0 {
                 (z_base, z_top)
             } else {
@@ -891,8 +894,8 @@ fn build_screws(mesh: &mut Mesh3D, mat_screw: Material3D, mat_slot: Material3D) 
             add_hollow_cylinder(&mut heads, sx, sy, 0.0, 11.0, z0, z1, 14);
 
             // Cross slot on head
-            let z_slot0 = sign * (Z_SHELL + 0.6);
-            let z_slot1 = sign * (Z_SHELL + 1.5);
+            let z_slot0 = sign * (z_surface + 0.6);
+            let z_slot1 = sign * (z_surface + 1.5);
             let (sz0, sz1) = if sign > 0.0 {
                 (z_slot0, z_slot1)
             } else {
