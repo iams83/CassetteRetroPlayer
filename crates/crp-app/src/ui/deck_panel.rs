@@ -463,7 +463,7 @@ pub fn show_deck_panel(
     // ── 5. Lower Mechanical Transport Key Bay (Pure Vector Icons) ───────────────
     let keys: &[(TransportIcon, &str, bool, Color32, DeckUiAction, &str)] = &[
         (TransportIcon::Eject, "EJECT", false, Color32::from_rgb(220, 224, 232), DeckUiAction::Eject, tr(lang, "Eject cassette and return to shelf (Esc)")),
-        (TransportIcon::Stop, "STOP", status == TransportStatus::Stop, Color32::from_rgb(235, 145, 75), DeckUiAction::Stop, tr(lang, "Stop tape")),
+        (TransportIcon::Stop, "STOP", false, Color32::from_rgb(235, 145, 75), DeckUiAction::Stop, tr(lang, "Stop tape")),
         (TransportIcon::Rwnd, "RWND", status == TransportStatus::Rwnd, Color32::from_rgb(255, 190, 50), DeckUiAction::Rewind, tr(lang, "Rewind tape (Left Arrow)")),
         (TransportIcon::Play, "PLAY", status == TransportStatus::Play, Color32::from_rgb(83, 215, 105), DeckUiAction::Play, tr(lang, "Play cassette (Space)")),
         (TransportIcon::Ffwd, "FFWD", status == TransportStatus::Ffwd, Color32::from_rgb(255, 190, 50), DeckUiAction::Ffwd, tr(lang, "Fast forward tape (Right Arrow)")),
@@ -897,10 +897,10 @@ fn transport_key(
     p.rect_filled(
         led_rect,
         CornerRadius::same(1),
-        if latched { led_col } else { Color32::from_rgb(28, 30, 34) },
+        if down { led_col } else { Color32::from_rgb(28, 30, 34) },
     );
 
-    let fg = if latched { Color32::WHITE } else { Color32::from_rgb(224, 228, 236) };
+    let fg = if down { Color32::WHITE } else { Color32::from_rgb(224, 228, 236) };
     let icon_center = Pos2::new(key_rect.center().x - 24.0 * scale, key_rect.center().y + 4.5 * scale);
     paint_transport_icon(&p, icon_center, icon, 11.5 * scale, fg);
 
