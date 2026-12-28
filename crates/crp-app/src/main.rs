@@ -66,8 +66,9 @@ fn main() -> eframe::Result<()> {
         media_keys: !cli.no_media_keys,
     };
 
+    let window_title = format!("Cassette Retro Player v{}", env!("CARGO_PKG_VERSION"));
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Cassette Retro Player")
+        .with_title(window_title)
         .with_inner_size([1080.0, 760.0])
         .with_min_inner_size([640.0, 480.0])
         .with_drag_and_drop(true);
