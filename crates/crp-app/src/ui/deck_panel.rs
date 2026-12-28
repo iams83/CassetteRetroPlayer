@@ -424,7 +424,7 @@ pub fn show_deck_panel(
     let ar_label = format!("REV:{}", settings.auto_reverse.short_label());
     if micro_key(
         ui,
-        to_rect(534.0, sw_y, 76.0, sw_h),
+        to_rect(534.0, sw_y, 86.0, sw_h),
         &ar_label,
         settings.auto_reverse != crp_core::model::AutoReverse::Off,
         Color32::from_rgb(83, 215, 105),
@@ -433,20 +433,17 @@ pub fn show_deck_panel(
     ) {
         actions.push(DeckUiAction::CycleAutoReverse);
     }
-    if micro_key(ui, to_rect(616.0, sw_y, 52.0, sw_h), "|<<", false, Color32::from_rgb(190, 196, 204), scale, tr(lang, "Track Search Back (Page Up)")) {
+    if micro_key(ui, to_rect(626.0, sw_y, 68.0, sw_h), "|<<", false, Color32::from_rgb(190, 196, 204), scale, tr(lang, "Track Search Back (Page Up)")) {
         actions.push(DeckUiAction::TrackSearch(-1));
     }
-    if micro_key(ui, to_rect(674.0, sw_y, 52.0, sw_h), ">>|", false, Color32::from_rgb(190, 196, 204), scale, tr(lang, "Track Search Forward (Page Down)")) {
+    if micro_key(ui, to_rect(700.0, sw_y, 68.0, sw_h), ">>|", false, Color32::from_rgb(190, 196, 204), scale, tr(lang, "Track Search Forward (Page Down)")) {
         actions.push(DeckUiAction::TrackSearch(1));
     }
-    if micro_key(ui, to_rect(734.0, sw_y, 64.0, sw_h), "LIST", case_shown, Color32::from_rgb(255, 176, 0), scale, tr(lang, "Open/close cassette case inlay tracklist (Key I)")) {
+    if micro_key(ui, to_rect(774.0, sw_y, 82.0, sw_h), "LIST", case_shown, Color32::from_rgb(255, 176, 0), scale, tr(lang, "Open/close cassette case inlay tracklist (Key I)")) {
         actions.push(DeckUiAction::ToggleCase);
     }
-    if micro_key(ui, to_rect(804.0, sw_y, 66.0, sw_h), "FIND", false, Color32::from_rgb(120, 195, 255), scale, tr(lang, "Find a track in this cassette (Ctrl+F)")) {
+    if micro_key(ui, to_rect(862.0, sw_y, 84.0, sw_h), "FIND", false, Color32::from_rgb(120, 195, 255), scale, tr(lang, "Find a track in this cassette (Ctrl+F)")) {
         actions.push(DeckUiAction::OpenSearch);
-    }
-    if micro_key_rec(ui, to_rect(876.0, sw_y, 70.0, sw_h), recording, scale, tr(lang, "Start / stop audio recording onto this side (Key R)")) {
-        actions.push(DeckUiAction::ToggleRecord);
     }
 
     // Second row of tactical switches: SND | LVL | IN:SYS/MIC/S+M | TAPE | TYPE I/II/IV | DOLBY
@@ -523,6 +520,7 @@ pub fn show_deck_panel(
         (TransportIcon::Play, "PLAY", status == TransportStatus::Play, Color32::from_rgb(83, 215, 105), DeckUiAction::Play, tr(lang, "Play cassette (Space)")),
         (TransportIcon::Ffwd, "FFWD", status == TransportStatus::Ffwd, Color32::from_rgb(255, 190, 50), DeckUiAction::Ffwd, tr(lang, "Fast forward tape (Right Arrow)")),
         (TransportIcon::Pause, "PAUSE", paused, Color32::from_rgb(255, 176, 0), DeckUiAction::Pause, tr(lang, "Pause / resume playback")),
+        (TransportIcon::Rec, "REC", recording, Color32::from_rgb(245, 68, 72), DeckUiAction::ToggleRecord, tr(lang, "Start / stop audio recording onto this side (Key R)")),
         (TransportIcon::Flip, "FLIP", false, Color32::from_rgb(120, 195, 255), DeckUiAction::Reverse, tr(lang, "Flip cassette to the other side (3D)")),
     ];
 
@@ -755,44 +753,8 @@ enum TransportIcon {
     Play,
     Ffwd,
     Pause,
+    Rec,
     Flip,
-}
-
-fn micro_key_rec(ui: &mut Ui, rect: Rect, recording: bool, scale: f32, tip: &str) -> bool {
-    let resp = ui.allocate_rect(rect, Sense::click());
-    let p = ui.painter().clone();
-    let red = Color32::from_rgb(229, 72, 77);
-    let bg = if resp.is_pointer_button_down_on() {
-        Color32::from_rgb(26, 28, 32)
-    } else if resp.hovered() {
-        Color32::from_rgb(66, 70, 78)
-    } else if recording {
-        Color32::from_rgb(64, 34, 38)
-    } else {
-        Color32::from_rgb(46, 49, 56)
-    };
-    p.rect_filled(rect, CornerRadius::same(3), bg);
-    p.rect_stroke(
-        rect,
-        CornerRadius::same(3),
-        Stroke::new(1.0_f32, if recording { red } else { Color32::from_rgb(24, 26, 30) }),
-        StrokeKind::Inside,
-    );
-    let dot_pos = Pos2::new(rect.center().x - 15.0 * scale, rect.center().y);
-    p.circle_filled(dot_pos, 4.0 * scale, if recording { Color32::from_rgb(255, 68, 72) } else { red });
-    if recording {
-        p.circle_filled(dot_pos, 7.0 * scale, Color32::from_rgba_unmultiplied(255, 68, 72, 70));
-    }
-    p.text(
-        Pos2::new(rect.center().x + 6.0 * scale, rect.center().y),
-        Align2::CENTER_CENTER,
-        "REC",
-        FontId::monospace(9.5 * scale),
-        if recording { Color32::WHITE } else { Color32::from_rgb(218, 222, 230) },
-    );
-    let clicked = resp.clicked();
-    resp.on_hover_text(tip);
-    clicked
 }
 
 fn paint_transport_icon(p: &egui::Painter, center: Pos2, icon: TransportIcon, size: f32, col: Color32) {
@@ -865,6 +827,18 @@ fn paint_transport_icon(p: &egui::Painter, center: Pos2, icon: TransportIcon, si
             );
             p.rect_filled(left, CornerRadius::same(1), col);
             p.rect_filled(right, CornerRadius::same(1), col);
+        }
+        TransportIcon::Rec => {
+            // Iconic solid crimson record dot
+            let red = if col == Color32::WHITE {
+                Color32::from_rgb(255, 76, 80)
+            } else {
+                Color32::from_rgb(229, 64, 68)
+            };
+            if col == Color32::WHITE {
+                p.circle_filled(center, half * 1.45, Color32::from_rgba_unmultiplied(255, 68, 72, 75));
+            }
+            p.circle_filled(center, half * 0.92, red);
         }
         TransportIcon::Flip => {
             // Top right-pointing arrow + bottom left-pointing arrow
@@ -956,14 +930,14 @@ fn transport_key(
     );
 
     let fg = if down { Color32::WHITE } else { Color32::from_rgb(224, 228, 236) };
-    let icon_center = Pos2::new(key_rect.center().x - 24.0 * scale, key_rect.center().y + 4.5 * scale);
-    paint_transport_icon(&p, icon_center, icon, 11.5 * scale, fg);
+    let icon_center = Pos2::new(key_rect.center().x - 21.0 * scale, key_rect.center().y + 4.5 * scale);
+    paint_transport_icon(&p, icon_center, icon, 11.0 * scale, fg);
 
     p.text(
-        Pos2::new(key_rect.center().x + 12.0 * scale, key_rect.center().y + 4.5 * scale),
+        Pos2::new(key_rect.center().x + 11.0 * scale, key_rect.center().y + 4.5 * scale),
         Align2::CENTER_CENTER,
         label,
-        FontId::proportional(11.5 * scale),
+        FontId::proportional(11.0 * scale),
         fg,
     );
 
