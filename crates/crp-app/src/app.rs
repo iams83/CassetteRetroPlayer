@@ -957,13 +957,15 @@ impl CassetteRetroApp {
             needs_repaint = true;
         }
 
-        // 5. Advance 3D spool rotation (frozen when paused)
+        // 5. Advance 3D spool rotation (frozen when paused).
+        // Viewed from the front (+Z), tape feeds off the left reel's outer-left side, runs left->right
+        // across the bottom rollers, and winds onto the right reel's outer-right side: CCW (+angle) winds forward.
         let speed = if self.recorder.is_recording() || (self.status == TransportStatus::Play && !self.paused) {
-            -1.45 // rad/sec
+            1.45 // rad/sec (CCW on screen)
         } else if !self.paused && self.status == TransportStatus::Ffwd {
-            -7.5
-        } else if !self.paused && self.status == TransportStatus::Rwnd {
             7.5
+        } else if !self.paused && self.status == TransportStatus::Rwnd {
+            -7.5
         } else {
             0.0
         };
