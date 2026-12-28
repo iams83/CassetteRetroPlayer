@@ -87,6 +87,69 @@ pub fn cassette_matches_query(cassette: &Cassette, query: &str) -> bool {
     false
 }
 
+/// Searches tracks inside a single cassette (Side A & Side B); every whitespace-separated word
+/// must match artist, title, album, or file stem (accent- and case-insensitive).
+pub fn find_tracks_in_cassette(
+    cassette: &Cassette,
+    cassette_index: usize,
+    query: &str,
+    limit: usize,
+) -> Vec<SearchHit> {
+    let words: Vec<String> = fold_text(query)
+        .split_whitespace()
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect();
+    if words.is_empty() || limit == 0 {
+        return Vec::new();
+    }
+
+    let cassette_name = cassette.display_name().to_string();
+    let mut hits = Vec::new();
+    for side_id in Side::BOTH {
+        let side = cassette.side(side_id);
+        let mut start = 0.0;
+        for (t_idx, track) in side.tracks.iter().enumerate() {
+            let len = track.duration_seconds();
+            if let Track::Audio(meta) = track {
+                let stem = meta
+                    .file
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("");
+                let artist = meta.artist.trim();
+                let title = meta.title.trim();
+                let album = meta.album.trim();
+                let haystack = fold_text(&format!("{artist} {title} {album} {stem}"));
+                if words.iter().all(|w| haystack.contains(w.as_str())) {
+                    hits.push(SearchHit {
+                        cassette_index,
+                        side: side_id,
+                        track_index: t_idx,
+                        artist: if title.is_empty() {
+                            String::new()
+                        } else {
+                            artist.to_string()
+                        },
+                        title: if title.is_empty() {
+                            stem.to_string()
+                        } else {
+                            title.to_string()
+                        },
+                        cassette_name: cassette_name.clone(),
+                        start_seconds: start,
+                    });
+                    if hits.len() >= limit {
+                        return hits;
+                    }
+                }
+            }
+            start += len;
+        }
+    }
+    hits
+}
+
 /// Searches all cassettes in memory; every whitespace-separated word must match artist, title,
 /// album, file stem, or cassette name.
 pub fn find_tracks(cassettes: &[Cassette], query: &str, limit: usize) -> Vec<SearchHit> {

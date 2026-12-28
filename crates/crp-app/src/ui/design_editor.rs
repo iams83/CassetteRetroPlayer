@@ -2,12 +2,23 @@ use crate::ui::gpu_bridge::GpuCassetteBridge;
 use crp_core::i18n::{Language, tr};
 use crp_core::model::{Cassette, CassetteDesign, RgbColor, Side};
 use egui::{Color32, ComboBox, Pos2, Rect, RichText, Sense, Ui};
-use std::f32::consts::PI;
+use std::f32::consts::{PI, TAU};
+use std::time::Instant;
+
+struct EditorRotAnim {
+    start_yaw: f32,
+    start_pitch: f32,
+    target_yaw: f32,
+    target_pitch: f32,
+    started_at: Instant,
+    duration: f32,
+}
 
 pub struct DesignEditorState {
     pub cassette_index: usize,
     pub yaw: f32,
     pub pitch: f32,
+    anim: Option<EditorRotAnim>,
 }
 
 impl DesignEditorState {
@@ -16,6 +27,63 @@ impl DesignEditorState {
             cassette_index,
             yaw: if side == Side::A { 0.0 } else { PI },
             pitch: 0.0,
+            anim: None,
+        }
+    }
+
+    /// Smoothly rotates the 3D cassette so the requested side faces straight forward.
+    pub fn rotate_to_side(&mut self, side: Side) {
+        let target_base = if side == Side::A { 0.0 } else { PI };
+        let cur = self.yaw.rem_euclid(TAU);
+        let mut delta = (target_base - cur).rem_euclid(TAU);
+        if delta > PI + 0.001 {
+            delta -= TAU;
+        }
+        // Keep full 180° flips rotating smoothly left-to-right (+PI)
+        if (delta.abs() - PI).abs() < 0.01 {
+            delta = PI;
+        }
+        let dist = delta.abs().max(self.pitch.abs());
+        if dist < 0.002 {
+            self.yaw = target_base;
+            self.pitch = 0.0;
+            self.anim = None;
+            return;
+        }
+        self.yaw = cur;
+        let duration = (0.22 + (dist / PI) * 0.28).clamp(0.22, 0.52);
+        self.anim = Some(EditorRotAnim {
+            start_yaw: cur,
+            start_pitch: self.pitch,
+            target_yaw: cur + delta,
+            target_pitch: 0.0,
+            started_at: Instant::now(),
+            duration,
+        });
+    }
+
+    fn step_anim(&mut self) -> bool {
+        let Some(ref anim) = self.anim else {
+            return false;
+        };
+        let t = (anim.started_at.elapsed().as_secs_f32() / anim.duration).clamp(0.0, 1.0);
+        let ease = if t < 0.5 {
+            4.0 * t * t * t
+        } else {
+            1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+        };
+        self.yaw = anim.start_yaw + (anim.target_yaw - anim.start_yaw) * ease;
+        self.pitch = anim.start_pitch + (anim.target_pitch - anim.start_pitch) * ease;
+        if t >= 1.0 {
+            self.yaw = anim.target_yaw.rem_euclid(TAU);
+            if (self.yaw - TAU).abs() < 0.001 {
+                self.yaw = 0.0;
+            }
+            self.pitch = anim.target_pitch;
+            self.anim = None;
+            false
+        } else {
+            true
         }
     }
 }
@@ -51,17 +119,11 @@ pub fn show_design_editor(
             if ui.button(tr(lang, "Export 3D OBJ...")).clicked() {
                 actions.push(DesignEditorAction::ExportObj);
             }
-            if ui.button(tr(lang, "Reset 3D view")).clicked() {
-                editor.yaw = if cassette.current_side == Side::A { 0.0 } else { PI };
-                editor.pitch = 0.0;
-            }
             if ui.button(tr(lang, "Side B")).clicked() {
-                editor.yaw = PI;
-                editor.pitch = 0.0;
+                editor.rotate_to_side(Side::B);
             }
             if ui.button(tr(lang, "Side A")).clicked() {
-                editor.yaw = 0.0;
-                editor.pitch = 0.0;
+                editor.rotate_to_side(Side::A);
             }
         });
     });
@@ -72,17 +134,23 @@ pub fn show_design_editor(
     let preview_w = (avail.x - controls_w - 16.0).max(240.0);
     let preview_h = (avail.y - 12.0).max(220.0);
 
+    if editor.step_anim() {
+        ui.ctx().request_repaint();
+    }
+
     ui.horizontal_top(|ui| {
         // Left: Interactive 3D Orbit GPU Preview inside framed well
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(preview_w, preview_h), Sense::click_and_drag());
         if resp.dragged() {
+            editor.anim = None;
             let delta = resp.drag_delta();
             editor.yaw += delta.x * 0.012;
             editor.pitch = (editor.pitch + delta.y * 0.010).clamp(-1.15, 1.15);
         }
         if resp.double_clicked() {
-            editor.yaw = if cassette.current_side == Side::A { 0.0 } else { PI };
-            editor.pitch = 0.0;
+            let cur = editor.yaw.rem_euclid(TAU);
+            let facing_b = cur > PI * 0.5 && cur < PI * 1.5;
+            editor.rotate_to_side(if facing_b { Side::B } else { Side::A });
         }
 
         ui.painter().rect_filled(

@@ -3,7 +3,6 @@ use egui::{Align2, Color32, CornerRadius, FontId, Frame, Pos2, RichText, ScrollA
 
 pub enum CaseOverlayAction {
     Close,
-    JumpToTrack { side: Side, track_index: usize },
 }
 
 /// Renders the opened cassette jewel-case J-card inlay showing Side A & Side B tracklists
@@ -131,28 +130,21 @@ pub fn show_case_overlay(ui: &mut Ui, cassette: &Cassette) -> Option<CaseOverlay
 
                                 let row_w = ui.available_width();
                                 let row_h = 25.0;
-                                let (row_rect, resp) = ui.allocate_exact_size(Vec2::new(row_w, row_h), Sense::click());
+                                let (row_rect, _) = ui.allocate_exact_size(Vec2::new(row_w, row_h), Sense::hover());
                                 let p = ui.painter();
 
-                                // Distinct warm terracotta highlight for selected track, subtle parchment tint on hover
+                                // Distinct warm terracotta highlight for currently playing track; read-only J-card rows
                                 if active {
-                                    let bg = if resp.hovered() {
-                                        Color32::from_rgb(198, 68, 32)
-                                    } else {
-                                        Color32::from_rgb(184, 58, 26)
-                                    };
-                                    p.rect_filled(row_rect, CornerRadius::same(4), bg);
+                                    p.rect_filled(
+                                        row_rect,
+                                        CornerRadius::same(4),
+                                        Color32::from_rgb(184, 58, 26),
+                                    );
                                     p.rect_stroke(
                                         row_rect,
                                         CornerRadius::same(4),
                                         Stroke::new(1.0_f32, Color32::from_rgb(142, 40, 16)),
                                         StrokeKind::Inside,
-                                    );
-                                } else if resp.hovered() {
-                                    p.rect_filled(
-                                        row_rect,
-                                        CornerRadius::same(4),
-                                        Color32::from_rgb(230, 220, 198),
                                     );
                                 } else if num % 2 == 0 {
                                     p.rect_filled(
@@ -216,12 +208,6 @@ pub fn show_case_overlay(ui: &mut Ui, cassette: &Cassette) -> Option<CaseOverlay
                                     fg,
                                 );
 
-                                if resp.clicked() {
-                                    action = Some(CaseOverlayAction::JumpToTrack {
-                                        side: *side_id,
-                                        track_index: t_idx,
-                                    });
-                                }
                                 num += 1;
                             }
                         }

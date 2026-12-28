@@ -816,7 +816,7 @@ impl CassetteRetroApp {
             }
             DeckUiAction::OpenSearch => {
                 self.audio.send(AudioCommand::PlayMechanic(MechanicSound::KeyClick));
-                self.search_modal.open();
+                self.search_modal.open_for_cassette(self.library.current_index);
             }
             DeckUiAction::ToggleRecord => {
                 self.audio.send(AudioCommand::PlayMechanic(MechanicSound::KeyClick));
@@ -1013,7 +1013,13 @@ impl CassetteRetroApp {
             if matches!(self.view, ActiveView::Library) {
                 self.focus_shelf_filter = true;
             } else {
-                self.search_modal.open();
+                let scope = match &self.view {
+                    ActiveView::Player => self.library.current_index,
+                    ActiveView::DesignEditor(ed) => Some(ed.cassette_index),
+                    ActiveView::ContentEditor { cassette_index } => Some(*cassette_index),
+                    ActiveView::Library => None,
+                };
+                self.search_modal.open_for_cassette(scope);
             }
             return;
         }
@@ -1140,9 +1146,10 @@ impl eframe::App for CassetteRetroApp {
             }
         }
 
-        // Global search modal (Ctrl+F)
+        // Track search modal (FIND / Ctrl+F; scoped to current cassette when a cassette is open)
         if let Some(hit) = show_search_modal(ctx, &mut self.search_modal, &self.library.cassettes, self.lang) {
             self.stop_transport(false);
+            let switched_cassette = self.library.current_index != Some(hit.cassette_index);
             self.library.current_index = Some(hit.cassette_index);
             if let Some(c) = self.library.current_mut() {
                 c.current_side = hit.side;
@@ -1150,7 +1157,9 @@ impl eframe::App for CassetteRetroApp {
                 c.set_current_frame(frame_pos);
             }
             self.view = ActiveView::Player;
-            self.case_shown = false;
+            if switched_cassette {
+                self.case_shown = false;
+            }
             self.start_playback();
         }
 
@@ -1423,18 +1432,8 @@ impl eframe::App for CassetteRetroApp {
                             }
                         });
 
-                        if let Some(act) = case_action {
-                            match act {
-                                CaseOverlayAction::Close => self.case_shown = false,
-                                CaseOverlayAction::JumpToTrack { side, track_index } => {
-                                    if let Some(c) = self.library.cassettes.get_mut(c_idx) {
-                                        c.current_side = side;
-                                        let frame_pos = c.side(side).track_start_frame(track_index);
-                                        c.set_current_frame(frame_pos);
-                                    }
-                                    self.start_playback();
-                                }
-                            }
+                        if let Some(CaseOverlayAction::Close) = case_action {
+                            self.case_shown = false;
                         }
                     }
 

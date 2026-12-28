@@ -415,7 +415,7 @@ pub fn show_deck_panel(
     if micro_key(ui, to_rect(734.0, sw_y, 64.0, sw_h), "LIST", case_shown, Color32::from_rgb(255, 176, 0), scale, tr(lang, "Open/close cassette case inlay tracklist (Key I)")) {
         actions.push(DeckUiAction::ToggleCase);
     }
-    if micro_key(ui, to_rect(804.0, sw_y, 66.0, sw_h), "FIND", false, Color32::from_rgb(120, 195, 255), scale, tr(lang, "Search tracks across all cassettes (Ctrl+F)")) {
+    if micro_key(ui, to_rect(804.0, sw_y, 66.0, sw_h), "FIND", false, Color32::from_rgb(120, 195, 255), scale, tr(lang, "Find a track in this cassette (Ctrl+F)")) {
         actions.push(DeckUiAction::OpenSearch);
     }
     if micro_key_rec(ui, to_rect(876.0, sw_y, 70.0, sw_h), recording, scale, tr(lang, "Start / stop audio recording onto this side (Key R)")) {

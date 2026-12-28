@@ -81,14 +81,23 @@ mod tests {
 
     #[test]
     fn search_folds_accents_and_finds_tracks() {
-        let c = Cassette::from_sides(
+        let c1 = Cassette::from_sides(
             vec![sample_track("Human Behaviour", 252.0)],
             vec![],
             CassetteDesignModel::default(),
         );
-        let hits = search::find_tracks(&[c], "bjork behaviour", 10);
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].title, "Human Behaviour");
+        let c2 = Cassette::from_sides(
+            vec![sample_track("Human Nature", 240.0)],
+            vec![],
+            CassetteDesignModel::default(),
+        );
+        let all_hits = search::find_tracks(&[c1.clone(), c2], "bjork human", 10);
+        assert_eq!(all_hits.len(), 2);
+
+        let scoped_hits = search::find_tracks_in_cassette(&c1, 0, "human", 10);
+        assert_eq!(scoped_hits.len(), 1);
+        assert_eq!(scoped_hits[0].title, "Human Behaviour");
+        assert_eq!(scoped_hits[0].cassette_index, 0);
     }
 
     #[test]
