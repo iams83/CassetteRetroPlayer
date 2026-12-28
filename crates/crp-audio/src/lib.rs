@@ -45,6 +45,39 @@ mod tests {
         meter.feed_stereo_f32(&samples);
         assert!((meter.level_db(0) - 0.0).abs() < 0.05);
         assert!((meter.level_db(1) - 0.0).abs() < 0.05);
+
+        // Mono i16 feed drives both VU L and VU R equally
+        let mono_half: Vec<i16> = vec![16384; 128];
+        meter.feed_channels_i16(&mono_half, 1);
+        assert!((meter.level_db(0) - (-6.02)).abs() < 0.1);
+        assert!((meter.level_db(1) - (-6.02)).abs() < 0.1);
+    }
+
+    #[test]
+    fn stereo_resampler_preserves_exact_rate_and_soft_clip_bounds() {
+        let mut r = recorder::StereoResampler::new(44_100, 48_000);
+        let mut total_out_frames = 0usize;
+        let mut chunk = vec![0.0f32; 441 * 2];
+        let mut out = Vec::new();
+        for c in 0..100 {
+            for i in 0..441 {
+                let t = (c * 441 + i) as f32 / 44_100.0;
+                let s = (2.0 * std::f32::consts::PI * 440.0 * t).sin() * 0.5;
+                chunk[2 * i] = s;
+                chunk[2 * i + 1] = -s;
+            }
+            r.process(&chunk, &mut out);
+            total_out_frames += out.len() / 2;
+        }
+        // 1.000 second at 44.1 kHz -> 48,000 frames (+/- 2 frames)
+        assert!(
+            total_out_frames.abs_diff(48_000) <= 2,
+            "Expected ~48000 frames, got {total_out_frames}"
+        );
+
+        assert_eq!(recorder::soft_clip(0.5), 0.5);
+        assert!(recorder::soft_clip(2.0) <= 1.0 && recorder::soft_clip(2.0) > 0.99);
+        assert!(recorder::soft_clip(-2.0) >= -1.0 && recorder::soft_clip(-2.0) < -0.99);
     }
 
     #[test]

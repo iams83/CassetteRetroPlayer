@@ -16,8 +16,10 @@ Subsequent major enhancements — including the GPU 3D cassette engine (5 bevele
 shell styles, internal guide rollers, exact tangent tape ribbon, 22 cassette designs with 3x
 Hi-DPI mipmapped labels, 180-degree 3D flip, interactive 3D orbit, Wavefront .obj/.mtl export,
 adjustable shell translucency, and Randomize), integrated deck controls, non-destructive
-real-tape overwrite splicing (clipStartSeconds), write-protect tab with reject buzzer, folder
-import, live shelf filter, alphabetical sort & side list panel, native Rust + wgpu rewrite,
+real-tape overwrite splicing (clipStartSeconds), write-protect tab with reject buzzer, live
+recording VU metering & clock-paced S+M mixer, spatial drag-and-drop shelf reordering with
+cascading displacement, single-level iPhone-style cassette folders & folder-of-folders import,
+live shelf filter, alphabetical sort & side list panel, native Rust + wgpu rewrite,
 and standalone static-CRT Windows portable packaging — developed by Ismael Aguilera (iams83)
 under the Apache License, Version 2.0.
 

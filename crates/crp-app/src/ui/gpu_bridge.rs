@@ -60,6 +60,21 @@ impl GpuCassetteBridge {
         }
     }
 
+    /// Remaps cached GPU assets and shelf thumbnails after `library.cassettes` is reordered,
+    /// where `new_to_old[new_idx] = old_idx`. Keeps all thumbnails in VRAM with zero re-renders.
+    pub fn apply_permutation(&mut self, new_to_old: &[usize]) {
+        let mut old_assets = std::mem::take(&mut self.assets);
+        let mut old_thumbs = std::mem::take(&mut self.thumbs);
+        for (new_idx, &old_idx) in new_to_old.iter().enumerate() {
+            if let Some(a) = old_assets.remove(&old_idx) {
+                self.assets.insert(new_idx, a);
+            }
+            if let Some(t) = old_thumbs.remove(&old_idx) {
+                self.thumbs.insert(new_idx, t);
+            }
+        }
+    }
+
     fn ensure_asset(
         &mut self,
         render_state: &egui_wgpu::RenderState,

@@ -26,7 +26,7 @@
   <tr>
     <td width="50%">
       <img src="docs/screenshots/library-shelf.png" alt="Cassette Shelf Gallery" />
-      <p align="center"><b>Scrollable Cassette Shelf</b> — Live instant filter, conditional <code>Sort</code>, side <code>List</code> panel, keyboard navigation, blank cassettes (<code>C-46</code>–<code>C-120</code>), and folder drag & drop with unique designs.</p>
+      <p align="center"><b>Scrollable Cassette Shelf</b> — Spatial drag & drop with cascading displacement, single-level iPhone-style folders, live filter, <code>Sort</code>, side <code>List</code> panel, keyboard navigation, and blank cassettes (<code>C-46</code>–<code>C-120</code>).</p>
     </td>
     <td width="50%">
       <img src="docs/screenshots/design-editor.png" alt="Interactive 3D Design Editor" />
@@ -52,11 +52,13 @@
 - **Full-Metal Hi-Fi Tape Deck**
   Dual analog VU meters with needle inertia & peak LEDs, 3-digit rolling mechanical drum counter (`RESET` + `MEM` stop), elapsed/remaining display with track index (`01/05`), `AUTO REV` (`OFF` / `ONCE` / `LOOP`), track search (`|<<` / `>>|`), scoped `FIND` inside the active tape, vertical volume fader, authentic momentary/latched transport keys, and synthesized mechanism noises (`SND`).
 - **Real-Tape Non-Destructive Recording (`REC`) & Write-Protect Tab**
-  - Hold **`REC`** for 1 second (clockwise red progress circle) and release to latch `REC + PLAY` with mechanical click and record from **System Audio (`IN:SYS`, native WASAPI loopback on Windows)**, **Microphone (`IN:MIC`)**, or **System + Mic mixed (`IN:S+M`)** as lossless FLAC (if `ffmpeg` is available) or WAV.
+  - Hold **`REC`** for 1 second (clockwise red progress circle) and release to latch `REC + PLAY` with mechanical click, live **VU L / VU R** recording meters, and lossless capture from **System Audio (`IN:SYS`, native WASAPI loopback on Windows)**, **Microphone (`IN:MIC`)**, or **System + Mic mixed (`IN:S+M`, real-time clock-paced dual-stream mixer with phase-continuous resampling)** as FLAC (if `ffmpeg` is available) or WAV.
   - **Non-destructive magnetic tape overwrite:** recordings splice directly over the current tape position (`clipStartSeconds` in the library descriptor) — splitting underlying tracks cleanly without ever touching your original audio files on disk.
   - **Write-protect tab:** music cassettes start read-only by default (pressing `REC` bounces the key back with a retro reject buzzer); create blank **`C-46` / `C-60` / `C-90` / `C-120`** cassettes writable by default or toggle the write-protect tab anytime in *Edit content*.
-- **Instant Drag & Drop Mixtapes & Shelf Tools**
-  Drop tracks, `.m3u`/`.m3u8` playlists, or entire **album folders** (or parent directories full of albums) — each new tape is balanced across Side A & B and automatically assigned an unused design & retro palette. Navigate the shelf with arrow keys + `Enter`, filter live (`Ctrl+F`), open the side `List` panel, or click `Sort` when cassettes are out of alphabetical order.
+- **Spatial Shelf, iPhone-Style Folders & Drag-and-Drop Mixtapes**
+  - **Spatial reordering with cascading displacement:** drag any cassette or folder across the gallery — drop onto empty slots, edges of other items (sliding neighbors smoothly in cascade), or insert new rows above/below the grid while respecting column count.
+  - **Single-level iPhone-style folders:** drop a cassette onto the center of another to create a folder (automatically named after their shared artist when detected) or onto an existing folder to add it. Click any folder (2×2 mini-cassette glass icon) to open its overlay with inline renaming, per-folder `Sort`, internal reordering, and drag-out back to the shelf.
+  - **Smart drag & drop import:** drop tracks, `.m3u`/`.m3u8` playlists, album folders (creating balanced cassettes with unique designs), or a **folder of album folders** (automatically creating a named cassette folder on the shelf). Navigate with arrow keys + `Enter`, filter live (`Ctrl+F`), open the side `List` panel, or click `Sort`.
 - **Native Multi-Format Audio + EBU R 128**
   Decodes **MP3, FLAC, Ogg Vorbis, M4A/AAC, ALAC, WAV, and AIFF** natively in pure Rust (`symphonia` + `cpal`) with zero external dependencies — plus automatic `ffmpeg` fallback (if on `PATH`) for Opus, WMA, APE, WavPack, Musepack, and HE-AAC. Background **EBU R 128** scanning keeps every mixtape at balanced loudness.
 - **Built for Everyday Listening**
@@ -128,4 +130,4 @@ Curious how the procedural 3D cassette mesh, 3× Hi-DPI mipmapped labels, transl
 - Licensed under the **Apache License, Version 2.0** — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 - **Original idea, first version, and core cassette artwork:** Ismael Aguilera (`iams83`) — https://sourceforge.net/projects/cassette-retro-player/
 - **Deck panel, VU meters, EBU R 128 loudness levelling, case inlay, search, relocator, mechanic sounds, blank cassettes, and `TapeStage` analog DSP model:** `ro0tf1sh`
-- **3D cassette engine (translucent shells, tangent tape ribbon, guide rollers, 22 designs with 3× Hi-DPI labels, 3D flip & orbit, OBJ export), integrated deck controls, non-destructive tape overwrite & write-protect tab, and native Rust + `wgpu` rewrite:** Ismael Aguilera (`iams83`)
+- **3D cassette engine (translucent shells, tangent tape ribbon, guide rollers, 22 designs with 3× Hi-DPI labels, 3D flip & orbit, OBJ export), integrated deck controls, non-destructive tape overwrite & write-protect tab, spatial shelf reordering & single-level folders, and native Rust + `wgpu` rewrite:** Ismael Aguilera (`iams83`)

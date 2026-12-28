@@ -1,4 +1,5 @@
 use crate::ffmpeg::transcode_wav_to_flac;
+use crate::meter::LevelMeter;
 use chrono::Local;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, SupportedStreamConfig};
@@ -14,10 +15,11 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 /// Native audio recorder supporting System Audio loopback (`SYS`), Microphone (`MIC`),
-/// or both mixed simultaneously (`S+M`). Automatically transcodes finished takes to
-/// lossless FLAC when `ffmpeg` is available, otherwise preserves the lossless WAV directly.
+/// or both mixed simultaneously (`S+M`). Feeds a live stereo [`LevelMeter`] during capture
+/// and automatically transcodes finished takes to lossless FLAC when `ffmpeg` is available.
 pub struct AudioRecorder {
     recording: Arc<AtomicBool>,
+    meter: Arc<LevelMeter>,
     streams: Vec<Stream>,
     mixer_thread: Option<JoinHandle<()>>,
     output_path: Option<PathBuf>,
@@ -81,10 +83,94 @@ impl WavSink {
     }
 }
 
+/// Phase-continuous linear stereo resampler so asynchronous input streams with different
+/// hardware sample rates (e.g. 44.1 kHz mic + 48 kHz WASAPI loopback) stay click-free and exact-speed.
+pub(crate) struct StereoResampler {
+    src_sr: u32,
+    target_sr: u32,
+    ratio: f64,
+    pos: f64,
+    prev_l: f32,
+    prev_r: f32,
+    has_prev: bool,
+}
+
+impl StereoResampler {
+    pub(crate) fn new(src_sr: u32, target_sr: u32) -> Self {
+        let s = src_sr.max(1);
+        let t = target_sr.max(1);
+        Self {
+            src_sr: s,
+            target_sr: t,
+            ratio: s as f64 / t as f64,
+            pos: 0.0,
+            prev_l: 0.0,
+            prev_r: 0.0,
+            has_prev: false,
+        }
+    }
+
+    pub(crate) fn process(&mut self, stereo_in: &[f32], out: &mut Vec<f32>) {
+        out.clear();
+        let in_frames = stereo_in.len() / 2;
+        if in_frames == 0 {
+            return;
+        }
+        if self.src_sr == self.target_sr {
+            out.extend_from_slice(&stereo_in[..in_frames * 2]);
+            return;
+        }
+        if !self.has_prev {
+            self.prev_l = stereo_in[0];
+            self.prev_r = stereo_in[1];
+            self.has_prev = true;
+        }
+
+        let last_idx = (in_frames - 1) as f64;
+        while self.pos <= last_idx {
+            let (l, r) = if self.pos < 0.0 {
+                let frac = (self.pos + 1.0) as f32;
+                (
+                    self.prev_l * (1.0 - frac) + stereo_in[0] * frac,
+                    self.prev_r * (1.0 - frac) + stereo_in[1] * frac,
+                )
+            } else {
+                let idx = self.pos.floor() as usize;
+                let frac = (self.pos - idx as f64) as f32;
+                let next = (idx + 1).min(in_frames - 1);
+                (
+                    stereo_in[2 * idx] * (1.0 - frac) + stereo_in[2 * next] * frac,
+                    stereo_in[2 * idx + 1] * (1.0 - frac) + stereo_in[2 * next + 1] * frac,
+                )
+            };
+            out.push(l);
+            out.push(r);
+            self.pos += self.ratio;
+        }
+
+        self.prev_l = stereo_in[2 * (in_frames - 1)];
+        self.prev_r = stereo_in[2 * (in_frames - 1) + 1];
+        self.pos -= in_frames as f64;
+    }
+}
+
+/// Transparent unity-gain mix below ±0.85 with smooth soft-knee saturation above ±0.85
+/// so loud system audio + microphone peaks blend cleanly without harsh digital clipping.
+pub(crate) fn soft_clip(x: f32) -> f32 {
+    let a = x.abs();
+    if a <= 0.85 {
+        x
+    } else {
+        let excess = (a - 0.85) / 0.15;
+        x.signum() * (0.85 + 0.15 * excess.tanh())
+    }
+}
+
 impl AudioRecorder {
     pub fn new(max_minutes: u64) -> Self {
         Self {
             recording: Arc::new(AtomicBool::new(false)),
+            meter: Arc::new(LevelMeter::new()),
             streams: Vec::new(),
             mixer_thread: None,
             output_path: None,
@@ -92,6 +178,10 @@ impl AudioRecorder {
             writer: None,
             max_duration: Duration::from_secs(max_minutes.max(1) * 60),
         }
+    }
+
+    pub fn meter(&self) -> &LevelMeter {
+        &self.meter
     }
 
     pub fn is_recording(&self) -> bool {
@@ -117,6 +207,7 @@ impl AudioRecorder {
         if self.is_recording() {
             return Err("Already recording".into());
         }
+        self.meter.reset();
 
         let dir = folder.unwrap_or_else(|| {
             directories::UserDirs::new()
@@ -158,35 +249,42 @@ impl AudioRecorder {
     ) -> Result<PathBuf, String> {
         let sr = config.sample_rate().0;
         let ch = config.channels();
+        let ch_usize = ch.max(1) as usize;
         let fmt = config.sample_format();
         let sink = Arc::new(Mutex::new(
             WavSink::create(&path, sr, ch).map_err(|e| format!("Cannot create WAV: {e}"))?,
         ));
         let sink_cb = Arc::clone(&sink);
         let active_cb = Arc::clone(&self.recording);
+        let meter_cb = Arc::clone(&self.meter);
         let err_fn = |err| tracing::error!("Recorder stream error: {err}");
 
         let stream_cfg: cpal::StreamConfig = config.into();
         let stream = match fmt {
-            SampleFormat::F32 => device
-                .build_input_stream(
-                    &stream_cfg,
-                    move |data: &[f32], _| {
-                        if !active_cb.load(Ordering::Relaxed) {
-                            return;
-                        }
-                        let pcm: Vec<i16> = data
-                            .iter()
-                            .map(|&s| (s.clamp(-1.0, 1.0) * 32767.0) as i16)
-                            .collect();
-                        if let Ok(mut w) = sink_cb.lock() {
-                            w.write_i16(&pcm);
-                        }
-                    },
-                    err_fn,
-                    None,
-                )
-                .map_err(|e| format!("Build capture stream error: {e}"))?,
+            SampleFormat::F32 => {
+                let mut pcm = Vec::with_capacity(2048);
+                device
+                    .build_input_stream(
+                        &stream_cfg,
+                        move |data: &[f32], _| {
+                            if !active_cb.load(Ordering::Relaxed) {
+                                return;
+                            }
+                            meter_cb.feed_channels_f32(data, ch_usize);
+                            pcm.clear();
+                            pcm.extend(
+                                data.iter()
+                                    .map(|&s| (s.clamp(-1.0, 1.0) * 32767.0) as i16),
+                            );
+                            if let Ok(mut w) = sink_cb.lock() {
+                                w.write_i16(&pcm);
+                            }
+                        },
+                        err_fn,
+                        None,
+                    )
+                    .map_err(|e| format!("Build capture stream error: {e}"))?
+            }
             SampleFormat::I16 => device
                 .build_input_stream(
                     &stream_cfg,
@@ -194,6 +292,7 @@ impl AudioRecorder {
                         if !active_cb.load(Ordering::Relaxed) {
                             return;
                         }
+                        meter_cb.feed_channels_i16(data, ch_usize);
                         if let Ok(mut w) = sink_cb.lock() {
                             w.write_i16(data);
                         }
@@ -229,9 +328,11 @@ impl AudioRecorder {
             WavSink::create(&path, target_sr, 2).map_err(|e| format!("Cannot create WAV: {e}"))?,
         ));
 
-        let rb_sys = HeapRb::<f32>::new(target_sr as usize * 4);
+        // 2-second stereo ring buffer per source (interleaved L, R f32)
+        let rb_cap = target_sr as usize * 4;
+        let rb_sys = HeapRb::<f32>::new(rb_cap);
         let (sys_prod, mut sys_cons) = rb_sys.split();
-        let rb_mic = HeapRb::<f32>::new(target_sr as usize * 4);
+        let rb_mic = HeapRb::<f32>::new(rb_cap);
         let (mic_prod, mut mic_cons) = rb_mic.split();
 
         let sys_stream = build_stereo_producer_stream(
@@ -259,29 +360,78 @@ impl AudioRecorder {
 
         let active_mix = Arc::clone(&self.recording);
         let sink_mix = Arc::clone(&sink);
+        let meter_mix = Arc::clone(&self.meter);
         let handle = thread::Builder::new()
             .name("crp-rec-mixer".into())
             .spawn(move || {
+                // Wall-clock paced real-time mixer:
+                // - Emits exact `target_sr` stereo frames/sec (1.000x exact speed regardless of
+                //   asynchronous WASAPI loopback vs microphone callback timing or silent loopback pauses).
+                // - 35 ms pre-roll absorbs callback jitter so both streams stay continuously aligned.
+                // - Drift clamp trims excess backlog > 160 ms down to ~40 ms on clock skew.
+                const PREROLL_SECS: f64 = 0.035;
+                let max_backlog_samples = ((target_sr as usize / 6) * 2).max(2048);
+                let target_backlog_samples = ((target_sr as usize / 25) * 2).max(512);
+
+                let start_time = Instant::now();
+                let mut written_frames: u64 = 0;
+                let mut mix_f32 = Vec::with_capacity(4096);
                 let mut pcm = Vec::with_capacity(4096);
+
                 while active_mix.load(Ordering::Relaxed) {
-                    pcm.clear();
-                    let sys_avail = sys_cons.occupied_len() & !1;
-                    let mic_avail = mic_cons.occupied_len() & !1;
-                    let count = sys_avail.max(mic_avail).min(2048);
-                    if count == 0 {
-                        thread::sleep(Duration::from_millis(8));
+                    let due_secs = (start_time.elapsed().as_secs_f64() - PREROLL_SECS).max(0.0);
+                    let due_frames = (due_secs * target_sr as f64) as u64;
+                    let frames_to_write =
+                        (due_frames.saturating_sub(written_frames) as usize).min(2048);
+
+                    if frames_to_write < 128 {
+                        thread::sleep(Duration::from_millis(4));
                         continue;
                     }
-                    for _ in 0..count {
-                        let s = sys_cons.try_pop().unwrap_or(0.0);
-                        let m = mic_cons.try_pop().unwrap_or(0.0);
-                        // Gentle 0.8 + 0.8 sum with soft saturation to prevent harsh digital clipping
-                        let mixed = ((s + m) * 0.80).clamp(-1.0, 1.0);
-                        pcm.push((mixed * 32767.0) as i16);
+
+                    // Keep ring buffers bounded against startup bursts or hardware clock drift
+                    for cons in [&mut sys_cons, &mut mic_cons] {
+                        let occ = cons.occupied_len() & !1;
+                        if occ > max_backlog_samples {
+                            let drop_samples = (occ - target_backlog_samples) & !1;
+                            for _ in 0..drop_samples {
+                                let _ = cons.try_pop();
+                            }
+                        }
                     }
+
+                    mix_f32.clear();
+                    pcm.clear();
+                    for _ in 0..frames_to_write {
+                        let (sl, sr) = if sys_cons.occupied_len() >= 2 {
+                            (
+                                sys_cons.try_pop().unwrap_or(0.0),
+                                sys_cons.try_pop().unwrap_or(0.0),
+                            )
+                        } else {
+                            (0.0, 0.0)
+                        };
+                        let (ml, mr) = if mic_cons.occupied_len() >= 2 {
+                            (
+                                mic_cons.try_pop().unwrap_or(0.0),
+                                mic_cons.try_pop().unwrap_or(0.0),
+                            )
+                        } else {
+                            (0.0, 0.0)
+                        };
+                        let out_l = soft_clip(sl + ml);
+                        let out_r = soft_clip(sr + mr);
+                        mix_f32.push(out_l);
+                        mix_f32.push(out_r);
+                        pcm.push((out_l * 32767.0) as i16);
+                        pcm.push((out_r * 32767.0) as i16);
+                    }
+
+                    meter_mix.feed_stereo_f32(&mix_f32);
                     if let Ok(mut w) = sink_mix.lock() {
                         w.write_i16(&pcm);
                     }
+                    written_frames += frames_to_write as u64;
                 }
             })
             .ok();
@@ -303,6 +453,7 @@ impl AudioRecorder {
         if let Some(h) = self.mixer_thread.take() {
             let _ = h.join();
         }
+        self.meter.reset();
         self.started_at = None;
         if let Some(sink) = self.writer.take() {
             if let Ok(mut w) = sink.lock() {
@@ -315,8 +466,8 @@ impl AudioRecorder {
     }
 }
 
-/// Captures from `device`, converts to stereo `f32`, resamples linearly to `target_sr` if needed,
-/// and pushes interleaved stereo samples into `prod`.
+/// Captures from `device`, converts to stereo `f32`, resamples phase-continuously to `target_sr`
+/// if needed, and pushes interleaved stereo samples into `prod`.
 fn build_stereo_producer_stream(
     device: &cpal::Device,
     config: SupportedStreamConfig,
@@ -327,35 +478,14 @@ fn build_stereo_producer_stream(
     let src_sr = config.sample_rate().0.max(1);
     let ch = config.channels().max(1) as usize;
     let fmt = config.sample_format();
-    let ratio = src_sr as f64 / target_sr.max(1) as f64;
     let stream_cfg: cpal::StreamConfig = config.into();
     let err_fn = |err| tracing::error!("Recorder stream error: {err}");
-
-    let push_converted = move |stereo_in: &[f32], prod: &mut ringbuf::HeapProd<f32>| {
-        if src_sr == target_sr {
-            let _ = prod.push_slice(stereo_in);
-            return;
-        }
-        let in_frames = stereo_in.len() / 2;
-        if in_frames == 0 {
-            return;
-        }
-        let out_frames = ((in_frames as f64) / ratio).round().max(1.0) as usize;
-        for i in 0..out_frames {
-            let pos = (i as f64 * ratio).min((in_frames - 1) as f64);
-            let idx = pos.floor() as usize;
-            let frac = (pos - idx as f64) as f32;
-            let next = (idx + 1).min(in_frames - 1);
-            let l = stereo_in[2 * idx] * (1.0 - frac) + stereo_in[2 * next] * frac;
-            let r = stereo_in[2 * idx + 1] * (1.0 - frac) + stereo_in[2 * next + 1] * frac;
-            let _ = prod.try_push(l);
-            let _ = prod.try_push(r);
-        }
-    };
 
     match fmt {
         SampleFormat::F32 => {
             let mut tmp = Vec::with_capacity(2048);
+            let mut resampled = Vec::with_capacity(2048);
+            let mut resampler = StereoResampler::new(src_sr, target_sr);
             device
                 .build_input_stream(
                     &stream_cfg,
@@ -370,7 +500,8 @@ fn build_stereo_producer_stream(
                             tmp.push(l);
                             tmp.push(r);
                         }
-                        push_converted(&tmp, &mut prod);
+                        resampler.process(&tmp, &mut resampled);
+                        let _ = prod.push_slice(&resampled);
                     },
                     err_fn,
                     None,
@@ -379,6 +510,8 @@ fn build_stereo_producer_stream(
         }
         SampleFormat::I16 => {
             let mut tmp = Vec::with_capacity(2048);
+            let mut resampled = Vec::with_capacity(2048);
+            let mut resampler = StereoResampler::new(src_sr, target_sr);
             device
                 .build_input_stream(
                     &stream_cfg,
@@ -393,7 +526,8 @@ fn build_stereo_producer_stream(
                             tmp.push(l);
                             tmp.push(r);
                         }
-                        push_converted(&tmp, &mut prod);
+                        resampler.process(&tmp, &mut resampled);
+                        let _ = prod.push_slice(&resampled);
                     },
                     err_fn,
                     None,

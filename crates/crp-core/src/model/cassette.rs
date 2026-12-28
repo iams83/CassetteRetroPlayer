@@ -17,6 +17,10 @@ pub struct Cassette {
     /// Simulates the physical write-protect tab on top of a cassette:
     /// `true` = read-only (default for music cassettes), `false` = writable (default for blank cassettes).
     pub write_protected: bool,
+    /// Optional explicit `(row, col)` shelf coordinate in the gallery grid (`None` = automatic dense order).
+    pub shelf_pos: Option<(usize, usize)>,
+    /// Optional single-level folder id if this cassette is grouped inside a shelf folder.
+    pub folder_id: Option<String>,
 }
 
 impl Cassette {
@@ -37,6 +41,8 @@ impl Cassette {
             current_side: Side::A,
             tape_minutes: mins,
             write_protected: false,
+            shelf_pos: None,
+            folder_id: None,
         };
         cassette.balance_blank_tape();
         cassette
@@ -65,6 +71,8 @@ impl Cassette {
             current_side: Side::A,
             tape_minutes: 0,
             write_protected: true,
+            shelf_pos: None,
+            folder_id: None,
         };
         cassette.balance_blank_tape();
         cassette.side_a.auto_write_printed_text();
@@ -90,6 +98,8 @@ impl Cassette {
             current_side: Side::A,
             tape_minutes: 0,
             write_protected: true,
+            shelf_pos: None,
+            folder_id: None,
         };
         cassette.balance_blank_tape();
         cassette.side_a.auto_write_printed_text();
@@ -324,6 +334,57 @@ impl Cassette {
         } else {
             self.side_b.header_line.trim()
         }
+    }
+
+    /// Returns the cassette's primary artist if tracks share a dominant artist tag (ignoring
+    /// generic placeholders like "Various Artists" / "Unknown"), falling back to the `"Artist - Album"`
+    /// prefix of `display_name()` when track artist tags are empty.
+    pub fn primary_artist(&self) -> Option<String> {
+        let is_generic = |folded: &str| {
+            folded.is_empty()
+                || folded == "various artists"
+                || folded == "various"
+                || folded == "unknown"
+                || folded == "unknown artist"
+                || folded == "va"
+        };
+
+        let mut counts: HashMap<String, (usize, String)> = HashMap::new();
+        let mut total_tagged = 0usize;
+        for track in self.side_a.audio_tracks().chain(self.side_b.audio_tracks()) {
+            let trimmed = track.artist.trim();
+            let folded = crate::search::fold_text(trimmed);
+            if is_generic(&folded) {
+                continue;
+            }
+            total_tagged += 1;
+            counts
+                .entry(folded)
+                .and_modify(|(cnt, _)| *cnt += 1)
+                .or_insert_with(|| (1, trimmed.to_string()));
+        }
+
+        if total_tagged > 0 {
+            if let Some((_, (best_cnt, best_name))) =
+                counts.into_iter().max_by_key(|(_, (cnt, _))| *cnt)
+            {
+                if best_cnt * 4 >= total_tagged * 3 {
+                    return Some(best_name);
+                }
+            }
+            return None;
+        }
+
+        // Fallback: parse "Artist - Album" from the cassette's display name
+        let name = self.display_name();
+        if let Some((prefix, _)) = name.split_once(" - ") {
+            let trimmed = prefix.trim();
+            let folded = crate::search::fold_text(trimmed);
+            if !is_generic(&folded) {
+                return Some(trimmed.to_string());
+            }
+        }
+        None
     }
 
     /// Replaces moved/converted file paths on both sides. Returns count of updated tracks.

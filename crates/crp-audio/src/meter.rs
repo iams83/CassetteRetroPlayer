@@ -27,15 +27,44 @@ impl LevelMeter {
 
     /// Feeds interleaved stereo `f32` samples (`-1.0..=1.0`). Zero allocations, lock-free.
     pub fn feed_stereo_f32(&self, interleaved: &[f32]) {
-        let frames = interleaved.len() / 2;
+        self.feed_channels_f32(interleaved, 2);
+    }
+
+    /// Feeds interleaved multi-channel (mono or stereo+) `f32` samples (`-1.0..=1.0`).
+    pub fn feed_channels_f32(&self, interleaved: &[f32], channels: usize) {
+        let ch = channels.max(1);
+        let frames = interleaved.len() / ch;
         if frames == 0 {
             return;
         }
         let mut sum_l = 0.0f64;
         let mut sum_r = 0.0f64;
-        for chunk in interleaved.chunks_exact(2) {
-            let l = chunk[0] as f64;
-            let r = chunk[1] as f64;
+        for frame in interleaved.chunks_exact(ch) {
+            let l = frame[0] as f64;
+            let r = if ch > 1 { frame[1] as f64 } else { l };
+            sum_l += l * l;
+            sum_r += r * r;
+        }
+        let left = (sum_l / frames as f64) as f32;
+        let right = (sum_r / frames as f64) as f32;
+        self.ms_left.store(left.to_bits(), Ordering::Relaxed);
+        self.ms_right.store(right.to_bits(), Ordering::Relaxed);
+        let now_ms = self.epoch.elapsed().as_millis() as u64 + 1;
+        self.last_feed_ms.store(now_ms, Ordering::Relaxed);
+    }
+
+    /// Feeds interleaved multi-channel (mono or stereo+) `i16` PCM samples.
+    pub fn feed_channels_i16(&self, interleaved: &[i16], channels: usize) {
+        let ch = channels.max(1);
+        let frames = interleaved.len() / ch;
+        if frames == 0 {
+            return;
+        }
+        let mut sum_l = 0.0f64;
+        let mut sum_r = 0.0f64;
+        for frame in interleaved.chunks_exact(ch) {
+            let l = frame[0] as f64 / 32768.0;
+            let r = if ch > 1 { frame[1] as f64 / 32768.0 } else { l };
             sum_l += l * l;
             sum_r += r * r;
         }

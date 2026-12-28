@@ -1,6 +1,6 @@
 use crate::model::{
-    Cassette, CassetteDesign, CassetteDesignModel, CassetteLibrary, RgbColor, Side, Track,
-    TrackMetadata,
+    Cassette, CassetteDesign, CassetteDesignModel, CassetteLibrary, RgbColor, ShelfFolder, Side,
+    Track, TrackMetadata,
 };
 use chrono::Local;
 use serde::{Deserialize, Serialize};
@@ -122,9 +122,32 @@ impl LibraryStorage {
         };
 
         if let Some(dir) = parsed.into_iter().next() {
+            let mut valid_folder_ids = std::collections::HashSet::new();
+            for jf in dir.folders {
+                if !jf.id.trim().is_empty() && valid_folder_ids.insert(jf.id.clone()) {
+                    let shelf_pos = match (jf.shelf_row, jf.shelf_col) {
+                        (Some(r), Some(c)) => Some((r, c)),
+                        _ => None,
+                    };
+                    report.library.folders.push(ShelfFolder {
+                        id: jf.id,
+                        name: if jf.name.trim().is_empty() {
+                            "Folder".to_string()
+                        } else {
+                            jf.name
+                        },
+                        shelf_pos,
+                    });
+                }
+            }
             for (idx, jc) in dir.cassettes.into_iter().enumerate() {
                 match Self::from_json_cassette(jc, &mut probe_legacy_track) {
-                    Ok(cassette) => {
+                    Ok(mut cassette) => {
+                        if let Some(ref fid) = cassette.folder_id {
+                            if !valid_folder_ids.contains(fid) {
+                                cassette.folder_id = None;
+                            }
+                        }
                         report.library.add(cassette);
                     }
                     Err(msg) => {
@@ -136,6 +159,7 @@ impl LibraryStorage {
                     }
                 }
             }
+            report.library.prune_empty_folders();
         }
 
         self.loaded_content = Some(raw);
@@ -188,6 +212,16 @@ impl LibraryStorage {
     pub fn serialize_library(library: &CassetteLibrary) -> String {
         let dir = JsonDirectory {
             name: "default".to_string(),
+            folders: library
+                .folders
+                .iter()
+                .map(|f| JsonFolder {
+                    id: f.id.clone(),
+                    name: f.name.clone(),
+                    shelf_row: f.shelf_pos.map(|(r, _)| r),
+                    shelf_col: f.shelf_pos.map(|(_, c)| c),
+                })
+                .collect(),
             cassettes: library.cassettes.iter().map(Self::to_json_cassette).collect(),
         };
         let payload = vec![dir];
@@ -239,6 +273,9 @@ impl LibraryStorage {
             },
             tape_minutes: if c.tape_minutes > 0 { Some(c.tape_minutes) } else { None },
             write_protected: Some(c.write_protected),
+            shelf_row: c.shelf_pos.map(|(r, _)| r),
+            shelf_col: c.shelf_pos.map(|(_, col)| col),
+            folder_id: c.folder_id.clone(),
             side_a: JsonSide {
                 header_line: c.side_a.header_line.clone(),
                 body_text: c.side_a.body_text.clone(),
@@ -311,6 +348,11 @@ impl LibraryStorage {
         cassette.write_protected = jc
             .write_protected
             .unwrap_or(cassette.tape_minutes == 0);
+        cassette.shelf_pos = match (jc.shelf_row, jc.shelf_col) {
+            (Some(r), Some(c)) => Some((r, c)),
+            _ => None,
+        };
+        cassette.folder_id = jc.folder_id.filter(|id| !id.trim().is_empty());
         cassette.balance_blank_tape();
         cassette.side_a.header_line = jc.side_a.header_line;
         cassette.side_a.body_text = jc.side_a.body_text;
@@ -331,7 +373,20 @@ impl LibraryStorage {
 #[derive(Debug, Serialize, Deserialize)]
 struct JsonDirectory {
     name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    folders: Vec<JsonFolder>,
     cassettes: Vec<JsonCassette>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JsonFolder {
+    id: String,
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shelf_row: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shelf_col: Option<usize>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -343,6 +398,12 @@ struct JsonCassette {
     tape_minutes: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     write_protected: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shelf_row: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shelf_col: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    folder_id: Option<String>,
     side_a: JsonSide,
     side_b: JsonSide,
 }

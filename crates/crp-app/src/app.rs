@@ -4,7 +4,7 @@ use crate::ui::content_editor::{ContentEditorAction, show_content_editor};
 use crate::ui::deck_panel::{DeckPanelState, DeckUiAction, show_deck_panel};
 use crate::ui::design_editor::{DesignEditorAction, DesignEditorState, show_design_editor};
 use crate::ui::gpu_bridge::GpuCassetteBridge;
-use crate::ui::library_view::{LibraryUiAction, show_library_view};
+use crate::ui::library_view::{LibraryUiAction, ShelfDragState, show_library_view};
 use crate::ui::search_modal::{SearchModalState, show_search_modal};
 use crp_audio::{
     AudioCommand, AudioEngine, AudioEvent, AudioRecorder, LoudnessManager, MechanicSound,
@@ -88,6 +88,7 @@ pub struct CassetteRetroApp {
     focus_shelf_filter: bool,
     library_list_shown: bool,
     shelf_selected: Option<usize>,
+    shelf_drag: ShelfDragState,
     content_editor_pointer_side: Option<Side>,
     obj_export_dialog: Option<PathBuf>,
 }
@@ -182,6 +183,7 @@ impl CassetteRetroApp {
             focus_shelf_filter: false,
             library_list_shown: false,
             shelf_selected: None,
+            shelf_drag: ShelfDragState::default(),
             content_editor_pointer_side: None,
             obj_export_dialog: None,
         }
@@ -556,12 +558,24 @@ impl CassetteRetroApp {
         let mut skipped_total = 0usize;
         let first_new_idx = self.library.cassettes.len();
 
+        let mut created_folders = 0usize;
+        let mut last_created_folder_name = String::new();
+
         for p in &paths {
             if p.is_dir() {
-                for (folder_name, files) in collect_folder_cassettes(p) {
+                let groups = collect_folder_cassettes(p);
+                let mut folder_cassettes = Vec::new();
+                for (folder_name, files) in groups {
                     let tracks: Vec<TrackMetadata> = files.iter().filter_map(|f| probe_track_metadata(f)).collect();
                     if !tracks.is_empty() {
-                        let design = self.next_distinct_design();
+                        let existing: Vec<&CassetteDesignModel> = self
+                            .library
+                            .cassettes
+                            .iter()
+                            .chain(folder_cassettes.iter())
+                            .map(|c| &c.design)
+                            .collect();
+                        let design = CassetteDesignModel::next_distinct(&existing);
                         let mut c = Cassette::from_balanced_tracks(tracks, design);
                         if !folder_name.is_empty() {
                             if c.side_a.header_line.is_empty() || c.side_a.header_line == "Various Artists" {
@@ -571,8 +585,29 @@ impl CassetteRetroApp {
                                 c.side_b.header_line = folder_name;
                             }
                         }
-                        self.library.add(c);
+                        folder_cassettes.push(c);
                     }
+                }
+                if folder_cassettes.len() >= 2 {
+                    let parent_name = p
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("New Folder")
+                        .to_string();
+                    if self
+                        .library
+                        .add_folder_with_cassettes(
+                            parent_name.clone(),
+                            folder_cassettes,
+                            self.settings.library_columns,
+                        )
+                        .is_some()
+                    {
+                        created_folders += 1;
+                        last_created_folder_name = parent_name;
+                    }
+                } else if let Some(c) = folder_cassettes.into_iter().next() {
+                    self.library.add_to_shelf(c, self.settings.library_columns);
                 }
             } else if p.is_file() && is_playlist_file(p) {
                 let canon = p.canonicalize().unwrap_or_else(|_| p.clone());
@@ -598,7 +633,7 @@ impl CassetteRetroApp {
                             c.side_a.header_line = name.clone();
                             c.side_b.header_line = name;
                         }
-                        self.library.add(c);
+                        self.library.add_to_shelf(c, self.settings.library_columns);
                     }
                 } else if let Ok((files, skipped)) = read_playlist(p) {
                     skipped_total += skipped.len();
@@ -610,7 +645,7 @@ impl CassetteRetroApp {
                             c.side_a.header_line = name.clone();
                             c.side_b.header_line = name;
                         }
-                        self.library.add(c);
+                        self.library.add_to_shelf(c, self.settings.library_columns);
                     }
                 }
             } else if p.is_file() && is_audio_file(p) {
@@ -623,7 +658,7 @@ impl CassetteRetroApp {
             if !tracks.is_empty() {
                 let design = self.next_distinct_design();
                 let c = Cassette::from_balanced_tracks(tracks, design);
-                self.library.add(c);
+                self.library.add_to_shelf(c, self.settings.library_columns);
             }
         }
 
@@ -648,7 +683,14 @@ impl CassetteRetroApp {
             } else {
                 String::new()
             };
-            self.show_banner(format!("Created {created} cassette(s){extra}"));
+            let msg = if created_folders == 1 {
+                format!("Created folder '{last_created_folder_name}' ({created} cassettes){extra}")
+            } else if created_folders > 1 {
+                format!("Created {created_folders} folders ({created} cassettes){extra}")
+            } else {
+                format!("Created {created} cassette(s){extra}")
+            };
+            self.show_banner(msg);
         }
     }
 
@@ -1084,8 +1126,13 @@ impl CassetteRetroApp {
             }
         }
 
-        // 7. Tick VU meters
-        if self.deck_ui.tick_meters(self.audio.meter()) {
+        // 7. Tick VU meters (show live recording input levels while recording, playback levels otherwise)
+        let active_meter = if self.recorder.is_recording() {
+            self.recorder.meter()
+        } else {
+            self.audio.meter()
+        };
+        if self.deck_ui.tick_meters(active_meter) {
             needs_repaint = true;
         }
 
@@ -1121,7 +1168,7 @@ impl CassetteRetroApp {
         if ctx.wants_keyboard_input() {
             return;
         }
-        if !matches!(self.view, ActiveView::Player) {
+        if !matches!(self.view, ActiveView::Player | ActiveView::Library) {
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
                 self.view = if self.status == TransportStatus::Menu {
                     ActiveView::Library
@@ -1314,35 +1361,177 @@ impl eframe::App for CassetteRetroApp {
                                 ui,
                                 render_state,
                                 gpu,
-                                &self.library.cassettes,
+                                &self.library,
                                 self.settings.library_columns,
                                 self.missing_count,
                                 &mut self.shelf_filter,
                                 &mut self.focus_shelf_filter,
                                 &mut self.library_list_shown,
                                 &mut self.shelf_selected,
+                                &mut self.shelf_drag,
                                 self.lang,
                             );
                             for act in acts {
                                 match act {
                                     LibraryUiAction::SelectCassette(idx) => {
+                                        self.shelf_drag.clear();
                                         self.load_cassette(idx);
                                     }
                                     LibraryUiAction::EditDesign(idx) => {
                                         if let Some(c) = self.library.cassettes.get(idx) {
+                                            self.shelf_drag.clear();
                                             self.view = ActiveView::DesignEditor(DesignEditorState::new(idx, c.current_side));
                                         }
                                     }
                                     LibraryUiAction::EditContent(idx) => {
+                                        self.shelf_drag.clear();
                                         self.view = ActiveView::ContentEditor { cassette_index: idx };
                                     }
                                     LibraryUiAction::DeleteCassette(idx) => {
+                                        self.shelf_drag.clear_drag();
                                         self.library.remove(idx);
                                         if let Some(g) = self.gpu.as_mut() {
                                             g.invalidate_all(render_state);
                                         }
                                         self.missing_count = list_missing_files(&self.library.cassettes).len();
                                         self.save_library();
+                                    }
+                                    LibraryUiAction::MoveShelfItem {
+                                        item,
+                                        target_row,
+                                        target_col,
+                                    } => {
+                                        let cols = self.settings.library_columns;
+                                        if let Some(perm) = self.library.move_shelf_item(
+                                            item, target_row, target_col, cols,
+                                        ) {
+                                            if let Some(g) = self.gpu.as_mut() {
+                                                g.apply_permutation(&perm);
+                                            }
+                                            self.shelf_drag.apply_permutation(&perm);
+                                            self.save_library();
+                                        }
+                                    }
+                                    LibraryUiAction::CreateFolder {
+                                        target_cassette,
+                                        dragged_cassette,
+                                    } => {
+                                        let cols = self.settings.library_columns;
+                                        let default_name = tr(self.lang, "New Folder");
+                                        if let Some((folder_id, perm)) = self
+                                            .library
+                                            .create_folder_from_cassettes(
+                                                target_cassette,
+                                                dragged_cassette,
+                                                default_name,
+                                                cols,
+                                            )
+                                        {
+                                            if let Some(g) = self.gpu.as_mut() {
+                                                g.apply_permutation(&perm);
+                                            }
+                                            self.shelf_drag.apply_permutation(&perm);
+                                            if let Some((_, folder)) =
+                                                self.library.folder_by_id(&folder_id)
+                                            {
+                                                self.shelf_drag.open_folder(folder, true);
+                                            }
+                                            self.save_library();
+                                        }
+                                    }
+                                    LibraryUiAction::AddToFolder {
+                                        cassette,
+                                        folder_id,
+                                    } => {
+                                        let cols = self.settings.library_columns;
+                                        if let Some(perm) = self.library.add_cassette_to_folder(
+                                            cassette, &folder_id, cols,
+                                        ) {
+                                            if let Some(g) = self.gpu.as_mut() {
+                                                g.apply_permutation(&perm);
+                                            }
+                                            self.shelf_drag.apply_permutation(&perm);
+                                            self.save_library();
+                                        }
+                                    }
+                                    LibraryUiAction::ExtractToShelf {
+                                        cassette,
+                                        target_row,
+                                        target_col,
+                                    } => {
+                                        let cols = self.settings.library_columns;
+                                        if let Some(perm) = self.library.extract_cassette_to_shelf(
+                                            cassette, target_row, target_col, cols,
+                                        ) {
+                                            if let Some(g) = self.gpu.as_mut() {
+                                                g.apply_permutation(&perm);
+                                            }
+                                            self.shelf_drag.apply_permutation(&perm);
+                                            self.save_library();
+                                        }
+                                    }
+                                    LibraryUiAction::RemoveFromFolder(cassette) => {
+                                        let cols = self.settings.library_columns;
+                                        if let Some(perm) =
+                                            self.library.remove_cassette_from_folder(cassette, cols)
+                                        {
+                                            if let Some(g) = self.gpu.as_mut() {
+                                                g.apply_permutation(&perm);
+                                            }
+                                            self.shelf_drag.apply_permutation(&perm);
+                                            self.save_library();
+                                        }
+                                    }
+                                    LibraryUiAction::ReorderInFolder {
+                                        folder_id,
+                                        cassette,
+                                        target_slot,
+                                    } => {
+                                        let cols = self.settings.library_columns;
+                                        if let Some(perm) = self.library.reorder_in_folder(
+                                            &folder_id,
+                                            cassette,
+                                            target_slot,
+                                            cols,
+                                        ) {
+                                            if let Some(g) = self.gpu.as_mut() {
+                                                g.apply_permutation(&perm);
+                                            }
+                                            self.shelf_drag.apply_permutation(&perm);
+                                            self.save_library();
+                                        }
+                                    }
+                                    LibraryUiAction::RenameFolder {
+                                        folder_id,
+                                        new_name,
+                                    } => {
+                                        if self.library.rename_folder(&folder_id, &new_name) {
+                                            self.save_library();
+                                        }
+                                    }
+                                    LibraryUiAction::SortFolder(folder_id) => {
+                                        let cols = self.settings.library_columns;
+                                        if let Some(perm) =
+                                            self.library.sort_folder_alphabetically(&folder_id, cols)
+                                        {
+                                            if let Some(g) = self.gpu.as_mut() {
+                                                g.apply_permutation(&perm);
+                                            }
+                                            self.shelf_drag.apply_permutation(&perm);
+                                            self.save_library();
+                                        }
+                                    }
+                                    LibraryUiAction::UngroupFolder(folder_id) => {
+                                        let cols = self.settings.library_columns;
+                                        if let Some(perm) =
+                                            self.library.ungroup_folder(&folder_id, cols)
+                                        {
+                                            if let Some(g) = self.gpu.as_mut() {
+                                                g.apply_permutation(&perm);
+                                            }
+                                            self.shelf_drag.clear();
+                                            self.save_library();
+                                        }
                                     }
                                     LibraryUiAction::OpenAddFilesDialog => {
                                         if let Some(files) = rfd::FileDialog::new()
@@ -1363,15 +1552,17 @@ impl eframe::App for CassetteRetroApp {
                                     LibraryUiAction::CreateBlankCassette(mins) => {
                                         let design = self.next_distinct_design();
                                         let blank = Cassette::create_blank(mins, design);
-                                        self.library.add(blank);
+                                        self.library.add_to_shelf(blank, self.settings.library_columns);
                                         self.save_library();
                                         self.show_banner(format!("Created blank C-{mins} cassette"));
                                     }
                                     LibraryUiAction::SortAlphabetically => {
-                                        self.library.sort_alphabetically();
+                                        let cols = self.settings.library_columns;
+                                        let perm = self.library.sort_alphabetically_with_columns(cols);
                                         if let Some(g) = self.gpu.as_mut() {
-                                            g.invalidate_all(render_state);
+                                            g.apply_permutation(&perm);
                                         }
+                                        self.shelf_drag.clear();
                                         self.save_library();
                                     }
                                     LibraryUiAction::FindMissingFiles => self.run_missing_files_relocator(),
@@ -1381,6 +1572,13 @@ impl eframe::App for CassetteRetroApp {
                                             as usize;
                                         if next != self.settings.library_columns {
                                             self.settings.set_columns(next);
+                                            self.shelf_drag.clear_drag();
+                                            if let Some(perm) = self.library.normalize_shelf_for_columns(next) {
+                                                if let Some(g) = self.gpu.as_mut() {
+                                                    g.apply_permutation(&perm);
+                                                }
+                                                self.save_library();
+                                            }
                                             self.save_settings();
                                         }
                                     }
