@@ -86,6 +86,7 @@ pub struct CassetteRetroApp {
     shelf_filter: String,
     focus_shelf_filter: bool,
     library_list_shown: bool,
+    shelf_selected: Option<usize>,
     content_editor_pointer_side: Option<Side>,
     obj_export_dialog: Option<PathBuf>,
 }
@@ -127,6 +128,9 @@ impl CassetteRetroApp {
             settings.master_volume,
             settings.mechanic_volume,
             settings.mechanic_sounds,
+            settings.tape_sound,
+            settings.tape_type,
+            settings.dolby_nr,
         );
 
         let gpu = cc.wgpu_render_state.as_ref().map(GpuCassetteBridge::new);
@@ -175,6 +179,7 @@ impl CassetteRetroApp {
             shelf_filter: String::new(),
             focus_shelf_filter: false,
             library_list_shown: false,
+            shelf_selected: None,
             content_editor_pointer_side: None,
             obj_export_dialog: None,
         }
@@ -419,13 +424,13 @@ impl CassetteRetroApp {
         self.stop_transport(false);
         match self
             .recorder
-            .start(self.settings.record_microphone, self.record_folder.clone())
+            .start(self.settings.record_source, self.record_folder.clone())
         {
             Ok(path) => {
-                let src = if self.settings.record_microphone {
-                    "Microphone"
-                } else {
-                    "System audio"
+                let src = match self.settings.record_source {
+                    crp_core::model::RecordSource::System => "System audio",
+                    crp_core::model::RecordSource::Microphone => "Microphone",
+                    crp_core::model::RecordSource::SystemAndMic => "System + Mic",
                 };
                 self.show_banner(format!("Recording ({src}) to {}", path.display()));
             }
@@ -824,9 +829,39 @@ impl CassetteRetroApp {
                 self.audio.send(AudioCommand::PlayMechanic(MechanicSound::KeyClick));
                 self.toggle_recording();
             }
-            DeckUiAction::ToggleMicSource => {
+            DeckUiAction::CycleRecordSource => {
                 self.audio.send(AudioCommand::PlayMechanic(MechanicSound::KeyClick));
-                self.settings.record_microphone = !self.settings.record_microphone;
+                self.settings.record_source = self.settings.record_source.next();
+                self.save_settings();
+            }
+            DeckUiAction::ToggleTapeSound => {
+                self.audio.send(AudioCommand::PlayMechanic(MechanicSound::KeyClick));
+                self.settings.tape_sound = !self.settings.tape_sound;
+                self.audio.send(AudioCommand::SetTapeSound {
+                    enabled: self.settings.tape_sound,
+                    tape_type: self.settings.tape_type,
+                    dolby_nr: self.settings.dolby_nr,
+                });
+                self.save_settings();
+            }
+            DeckUiAction::CycleTapeType => {
+                self.audio.send(AudioCommand::PlayMechanic(MechanicSound::KeyClick));
+                self.settings.tape_type = self.settings.tape_type.next();
+                self.audio.send(AudioCommand::SetTapeSound {
+                    enabled: self.settings.tape_sound,
+                    tape_type: self.settings.tape_type,
+                    dolby_nr: self.settings.dolby_nr,
+                });
+                self.save_settings();
+            }
+            DeckUiAction::ToggleDolbyNr => {
+                self.audio.send(AudioCommand::PlayMechanic(MechanicSound::KeyClick));
+                self.settings.dolby_nr = !self.settings.dolby_nr;
+                self.audio.send(AudioCommand::SetTapeSound {
+                    enabled: self.settings.tape_sound,
+                    tape_type: self.settings.tape_type,
+                    dolby_nr: self.settings.dolby_nr,
+                });
                 self.save_settings();
             }
             DeckUiAction::SetVolume(vol) => {
@@ -1236,6 +1271,7 @@ impl eframe::App for CassetteRetroApp {
                                 &mut self.shelf_filter,
                                 &mut self.focus_shelf_filter,
                                 &mut self.library_list_shown,
+                                &mut self.shelf_selected,
                                 self.lang,
                             );
                             for act in acts {
@@ -1274,6 +1310,13 @@ impl eframe::App for CassetteRetroApp {
                                         if let Some(folders) = rfd::FileDialog::new().pick_folders() {
                                             self.handle_dropped_paths(folders, None);
                                         }
+                                    }
+                                    LibraryUiAction::CreateBlankCassette(mins) => {
+                                        let design = self.next_distinct_design();
+                                        let blank = Cassette::create_blank(mins, design);
+                                        self.library.add(blank);
+                                        self.save_library();
+                                        self.show_banner(format!("Created blank C-{mins} cassette"));
                                     }
                                     LibraryUiAction::SortAlphabetically => {
                                         self.library.sort_alphabetically();

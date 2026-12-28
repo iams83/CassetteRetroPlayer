@@ -219,6 +219,7 @@ impl LibraryStorage {
                 side: c.current_side.as_str().to_string(),
                 progress: c.progress(),
             },
+            tape_minutes: if c.tape_minutes > 0 { Some(c.tape_minutes) } else { None },
             side_a: JsonSide {
                 header_line: c.side_a.header_line.clone(),
                 body_text: c.side_a.body_text.clone(),
@@ -288,6 +289,10 @@ impl LibraryStorage {
         };
 
         let mut cassette = Cassette::from_sides(tracks_a, tracks_b, design);
+        if let Some(mins) = jc.tape_minutes.filter(|&m| m > 0) {
+            cassette.tape_minutes = mins;
+            cassette.balance_blank_tape();
+        }
         cassette.side_a.header_line = jc.side_a.header_line;
         cassette.side_a.body_text = jc.side_a.body_text;
         cassette.side_b.header_line = jc.side_b.header_line;
@@ -315,6 +320,8 @@ struct JsonDirectory {
 struct JsonCassette {
     design: JsonDesign,
     status: JsonStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tape_minutes: Option<u32>,
     side_a: JsonSide,
     side_b: JsonSide,
 }
@@ -346,12 +353,19 @@ struct JsonStatus {
     progress: f64,
 }
 
+fn deserialize_null_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct JsonSide {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_string")]
     header_line: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_string")]
     body_text: String,
     #[serde(default)]
     tracks: Vec<JsonTrackEntry>,

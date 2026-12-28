@@ -37,7 +37,83 @@ impl AutoReverse {
     }
 }
 
-/// Persisted user switches and preferences (replaces Java's `DeckSettings` + `Preferences`).
+/// Analog cassette formulation modeled by the built-in DSP tape stage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum TapeType {
+    /// Type I (Normal / Ferric): warm, earliest saturation, soft treble, most hiss.
+    #[default]
+    Normal,
+    /// Type II (Chrome / CrO2): clearer, balanced saturation and extended treble.
+    Chrome,
+    /// Type IV (Metal): widest bandwidth, lowest distortion and hiss.
+    Metal,
+}
+
+impl TapeType {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Normal => Self::Chrome,
+            Self::Chrome => Self::Metal,
+            Self::Metal => Self::Normal,
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Normal => "I",
+            Self::Chrome => "II",
+            Self::Metal => "IV",
+        }
+    }
+
+    pub fn to_u8(self) -> u8 {
+        match self {
+            Self::Normal => 0,
+            Self::Chrome => 1,
+            Self::Metal => 2,
+        }
+    }
+
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Chrome,
+            2 => Self::Metal,
+            _ => Self::Normal,
+        }
+    }
+}
+
+/// Audio capture source for the deck `REC` key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum RecordSource {
+    /// System audio loopback (what the computer is playing).
+    #[default]
+    System,
+    /// Default microphone / line input.
+    Microphone,
+    /// System audio and microphone mixed together into one take.
+    SystemAndMic,
+}
+
+impl RecordSource {
+    pub fn next(self) -> Self {
+        match self {
+            Self::System => Self::Microphone,
+            Self::Microphone => Self::SystemAndMic,
+            Self::SystemAndMic => Self::System,
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::System => "IN:SYS",
+            Self::Microphone => "IN:MIC",
+            Self::SystemAndMic => "IN:S+M",
+        }
+    }
+}
+
+/// Persisted user switches and preferences.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DeckSettings {
@@ -45,7 +121,10 @@ pub struct DeckSettings {
     pub mechanic_sounds: bool,
     pub levelling: bool,
     pub memory_stop: bool,
-    pub record_microphone: bool,
+    pub record_source: RecordSource,
+    pub tape_sound: bool,
+    pub tape_type: TapeType,
+    pub dolby_nr: bool,
     pub library_columns: usize,
     pub master_volume: u8,
     pub mechanic_volume: u8,
@@ -59,7 +138,10 @@ impl Default for DeckSettings {
             mechanic_sounds: true,
             levelling: true,
             memory_stop: false,
-            record_microphone: false,
+            record_source: RecordSource::System,
+            tape_sound: false,
+            tape_type: TapeType::Normal,
+            dolby_nr: true,
             library_columns: 4,
             master_volume: 75,
             mechanic_volume: 22,

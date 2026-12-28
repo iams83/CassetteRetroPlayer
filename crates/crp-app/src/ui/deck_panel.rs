@@ -28,7 +28,10 @@ pub enum DeckUiAction {
     ToggleCase,
     OpenSearch,
     ToggleRecord,
-    ToggleMicSource,
+    CycleRecordSource,
+    ToggleTapeSound,
+    CycleTapeType,
+    ToggleDolbyNr,
     SetVolume(u8),
 }
 
@@ -315,17 +318,23 @@ pub fn show_deck_panel(
     p.rect_filled(disp_rect, CornerRadius::same(4), Color32::from_rgb(12, 15, 18));
     p.rect_stroke(disp_rect, CornerRadius::same(4), Stroke::new(1.0_f32, Color32::from_rgb(66, 72, 80)), StrokeKind::Inside);
 
-    let (line1, line2, badge) = if recording {
+    let (line1, line2, badge, track_num_badge) = if recording {
         (
             "RECORDING IN PROGRESS".to_string(),
             "Press REC or STOP to finish take".to_string(),
             "REC".to_string(),
+            String::new(),
         )
     } else if let Some(c) = cassette {
         let side = c.current_side_ref();
         let side_tag = format!("SIDE {}", c.current_side.as_str());
-        let (t1, t2) = match side.current_track() {
-            Some((_, Track::Audio(m), _)) => {
+        let total_audio = side.audio_track_count();
+        let (t1, t2, tnum) = match side.current_track() {
+            Some((cur_idx, Track::Audio(m), _)) => {
+                let audio_ordinal = side.tracks[..=cur_idx]
+                    .iter()
+                    .filter(|t| matches!(t, Track::Audio(_)))
+                    .count();
                 let title = m.display_title();
                 let sub = if !m.artist.is_empty() {
                     if !m.album.is_empty() {
@@ -336,21 +345,30 @@ pub fn show_deck_panel(
                 } else {
                     c.display_name().to_string()
                 };
-                (title, sub)
+                (title, sub, format!("{:02}/{:02}", audio_ordinal, total_audio))
             }
-            Some((_, Track::Blank { .. }, _)) => ("— Blank Tape —".to_string(), c.display_name().to_string()),
-            None => (c.display_name().to_string(), "Empty side".to_string()),
+            Some((_, Track::Blank { .. }, _)) => (
+                "— Blank Tape —".to_string(),
+                c.display_name().to_string(),
+                if total_audio > 0 {
+                    format!("--/{:02}", total_audio)
+                } else {
+                    "BLANK".to_string()
+                },
+            ),
+            None => (c.display_name().to_string(), "Empty side".to_string(), String::new()),
         };
-        (t1, t2, side_tag)
+        (t1, t2, side_tag, tnum)
     } else {
         (
             "NO CASSETTE LOADED".to_string(),
             "Select a cassette from the shelf or drop audio files".to_string(),
             "IDLE".to_string(),
+            String::new(),
         )
     };
 
-    // Side/status badge
+    // Side/status badge + track number underneath
     let badge_rect = Rect::from_min_size(
         Pos2::new(disp_rect.left() + 8.0 * scale, disp_rect.top() + 8.0 * scale),
         Vec2::new(56.0 * scale, 18.0 * scale),
@@ -371,6 +389,15 @@ pub fn show_deck_panel(
         FontId::monospace(10.0 * scale),
         badge_col,
     );
+    if !track_num_badge.is_empty() {
+        p.text(
+            Pos2::new(badge_rect.center().x, disp_rect.top() + 39.0 * scale),
+            Align2::CENTER_CENTER,
+            &track_num_badge,
+            FontId::monospace(10.0 * scale),
+            Color32::from_rgb(154, 166, 180),
+        );
+    }
 
     let text_x = disp_rect.left() + 72.0 * scale;
     let disp_clip = p.with_clip_rect(disp_rect.shrink(4.0 * scale));
@@ -422,8 +449,8 @@ pub fn show_deck_panel(
         actions.push(DeckUiAction::ToggleRecord);
     }
 
-    // Second row of tactical switches
-    if micro_key(ui, to_rect(534.0, sw_y2, 76.0, sw_h), "SND", settings.mechanic_sounds, Color32::from_rgb(255, 176, 0), scale, tr(lang, "Toggle synthesized mechanism & button noises")) {
+    // Second row of tactical switches: SND | LVL | IN:SYS/MIC/S+M | TAPE | TYPE I/II/IV | DOLBY
+    if micro_key(ui, to_rect(534.0, sw_y2, 52.0, sw_h), "SND", settings.mechanic_sounds, Color32::from_rgb(255, 176, 0), scale, tr(lang, "Toggle synthesized mechanism & button noises")) {
         actions.push(DeckUiAction::ToggleSounds);
     }
     let lvl_tip = if loudness_pending > 0 {
@@ -431,28 +458,56 @@ pub fn show_deck_panel(
     } else {
         tr(lang, "EBU R 128 loudness levelling: keeps all tracks at balanced loudness").to_string()
     };
-    if micro_key(ui, to_rect(616.0, sw_y2, 78.0, sw_h), "LVL R128", settings.levelling, Color32::from_rgb(83, 215, 105), scale, &lvl_tip) {
+    let lvl_label = if loudness_pending > 0 { "LVL*" } else { "LVL" };
+    if micro_key(ui, to_rect(592.0, sw_y2, 56.0, sw_h), lvl_label, settings.levelling, Color32::from_rgb(83, 215, 105), scale, &lvl_tip) {
         actions.push(DeckUiAction::ToggleLevelling);
     }
-    let mic_label = if settings.record_microphone { "IN:MIC" } else { "IN:SYS" };
-    if micro_key(ui, to_rect(700.0, sw_y2, 74.0, sw_h), mic_label, settings.record_microphone, Color32::from_rgb(255, 176, 0), scale, tr(lang, "Toggle recording input source (System audio loopback / Microphone)")) {
-        actions.push(DeckUiAction::ToggleMicSource);
+    let rec_src_active = settings.record_source != crp_core::model::RecordSource::System;
+    if micro_key(
+        ui,
+        to_rect(654.0, sw_y2, 68.0, sw_h),
+        settings.record_source.short_label(),
+        rec_src_active,
+        Color32::from_rgb(255, 176, 0),
+        scale,
+        tr(lang, "Toggle recording input source (System audio loopback / Microphone)"),
+    ) {
+        actions.push(DeckUiAction::CycleRecordSource);
     }
-
-    // Subtle status pill on right of row 2
-    let info_rect = to_rect(782.0, sw_y2, 164.0, sw_h);
-    let info_text = if loudness_pending > 0 {
-        format!("R128 scan: {loudness_pending} left")
-    } else {
-        "HI-FI STEREO  •  GPU".to_string()
-    };
-    p.text(
-        info_rect.center(),
-        Align2::CENTER_CENTER,
-        &info_text,
-        FontId::monospace(9.5 * scale),
-        Color32::from_rgb(130, 136, 148),
-    );
+    if micro_key(
+        ui,
+        to_rect(728.0, sw_y2, 64.0, sw_h),
+        "TAPE",
+        settings.tape_sound,
+        Color32::from_rgb(83, 215, 105),
+        scale,
+        tr(lang, "Built-in analog tape DSP simulation (saturation, wow & flutter, hiss)"),
+    ) {
+        actions.push(DeckUiAction::ToggleTapeSound);
+    }
+    let type_label = format!("TYPE {}", settings.tape_type.short_label());
+    if micro_key(
+        ui,
+        to_rect(798.0, sw_y2, 74.0, sw_h),
+        &type_label,
+        settings.tape_sound,
+        Color32::from_rgb(120, 195, 255),
+        scale,
+        tr(lang, "Tape formulation: Type I (Normal) / Type II (Chrome) / Type IV (Metal)"),
+    ) {
+        actions.push(DeckUiAction::CycleTapeType);
+    }
+    if micro_key(
+        ui,
+        to_rect(878.0, sw_y2, 68.0, sw_h),
+        "DOLBY",
+        settings.tape_sound && settings.dolby_nr,
+        Color32::from_rgb(255, 176, 0),
+        scale,
+        tr(lang, "Dolby NR: reduces high-frequency tape hiss (-10 dB above 1.5 kHz)"),
+    ) {
+        actions.push(DeckUiAction::ToggleDolbyNr);
+    }
 
     // ── 4. Vertical Physical Volume Fader (Right) ───────────────────────────────
     let vol_rect = to_rect(958.0, 10.0, 60.0, 114.0);

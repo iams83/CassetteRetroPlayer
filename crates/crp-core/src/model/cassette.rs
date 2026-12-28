@@ -11,9 +11,33 @@ pub struct Cassette {
     pub side_a: CassetteSide,
     pub side_b: CassetteSide,
     pub current_side: Side,
+    /// Fixed tape length in total minutes across both sides for blank/recording cassettes
+    /// (e.g. `46`, `60`, `90`, `120`). `0` means automatic length matching its tracks.
+    pub tape_minutes: u32,
 }
 
 impl Cassette {
+    /// Standard retail blank cassette lengths (total minutes across Side A + Side B).
+    pub const BLANK_TAPE_LENGTHS: &'static [u32] = &[46, 60, 90, 120];
+
+    /// Creates a blank cassette (C46 / C60 / C90 / C120) pre-filled with half that length of blank tape on each side.
+    pub fn create_blank(minutes: u32, design: CassetteDesignModel) -> Self {
+        let mins = minutes.max(1);
+        let mut side_a = CassetteSide::new(Side::A);
+        let mut side_b = CassetteSide::new(Side::B);
+        side_a.header_line = format!("C{mins}");
+        side_b.header_line = format!("C{mins}");
+        let mut cassette = Self {
+            design,
+            side_a,
+            side_b,
+            current_side: Side::A,
+            tape_minutes: mins,
+        };
+        cassette.balance_blank_tape();
+        cassette
+    }
+
     /// Creates a new cassette by balancing tracks across Side A and Side B by duration (matches Java constructor).
     pub fn from_balanced_tracks(tracks: Vec<TrackMetadata>, design: CassetteDesignModel) -> Self {
         let mut queue: VecDeque<TrackMetadata> = tracks.into();
@@ -35,6 +59,7 @@ impl Cassette {
             side_a,
             side_b,
             current_side: Side::A,
+            tape_minutes: 0,
         };
         cassette.balance_blank_tape();
         cassette.side_a.auto_write_printed_text();
@@ -58,6 +83,7 @@ impl Cassette {
             side_a,
             side_b,
             current_side: Side::A,
+            tape_minutes: 0,
         };
         cassette.balance_blank_tape();
         cassette.side_a.auto_write_printed_text();
@@ -65,25 +91,24 @@ impl Cassette {
         cassette
     }
 
-    /// Pads the shorter side with blank magnetic tape so both sides have equal physical length.
+    /// Pads both sides with blank magnetic tape so they share equal physical length
+    /// (respecting `tape_minutes` for blank cassettes as long as recordings fit).
     pub fn balance_blank_tape(&mut self) {
         self.side_a.tracks.retain(|t| !t.is_blank());
         self.side_b.tracks.retain(|t| !t.is_blank());
 
         let dur_a = self.side_a.duration_seconds();
         let dur_b = self.side_b.duration_seconds();
-        let diff = (dur_a - dur_b).abs();
-        let blank_frames = (diff / BLANK_FRAME_SECONDS).round() as u32;
+        let target_side_secs = dur_a.max(dur_b).max(self.tape_minutes as f64 * 30.0);
 
-        if blank_frames > 0 {
-            let shorter = if dur_a <= dur_b {
-                &mut self.side_a
-            } else {
-                &mut self.side_b
-            };
-            shorter.tracks.push(Track::Blank {
-                total_frame_count: blank_frames,
-            });
+        for side in [&mut self.side_a, &mut self.side_b] {
+            let diff = (target_side_secs - side.duration_seconds()).max(0.0);
+            let blank_frames = (diff / BLANK_FRAME_SECONDS).round() as u32;
+            if blank_frames > 0 {
+                side.tracks.push(Track::Blank {
+                    total_frame_count: blank_frames,
+                });
+            }
         }
 
         self.side_a.refresh_quality_from_tracks();
@@ -164,10 +189,13 @@ impl Cassette {
         }
     }
 
-    /// Standard cassette tape length label (`C-60`, `C-90`, `C-120`, etc.) based on total dual-side minutes.
+    /// Standard cassette tape length label (`C-46`, `C-60`, `C-90`, `C-120`) based on total dual-side minutes.
     pub fn tape_length_minutes(&self) -> u32 {
         let total_mins = ((self.side_a.duration_seconds() + self.side_b.duration_seconds()) / 60.0)
             .ceil() as u32;
+        if self.tape_minutes > 0 && total_mins <= self.tape_minutes + 1 {
+            return self.tape_minutes;
+        }
         if total_mins <= 46 {
             46
         } else if total_mins <= 60 {

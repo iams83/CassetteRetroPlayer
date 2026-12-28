@@ -3,8 +3,8 @@ use crp_core::i18n::{Language, tr};
 use crp_core::model::{Cassette, CassetteLibrary};
 use crp_core::search::cassette_matches_query;
 use egui::{
-    Align2, Color32, CornerRadius, FontId, Frame, Margin, Pos2, Rect, RichText, ScrollArea, Sense,
-    Stroke, StrokeKind, TextEdit, Ui, Vec2,
+    Align2, Color32, CornerRadius, FontId, Frame, Key, Margin, Pos2, Rect, RichText, ScrollArea,
+    Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2,
 };
 
 #[derive(Debug, Clone)]
@@ -15,6 +15,7 @@ pub enum LibraryUiAction {
     DeleteCassette(usize),
     OpenAddFilesDialog,
     OpenAddFolderDialog,
+    CreateBlankCassette(u32),
     SortAlphabetically,
     FindMissingFiles,
     ChangeColumns(i32),
@@ -32,6 +33,7 @@ pub fn show_library_view(
     filter_query: &mut String,
     focus_filter: &mut bool,
     show_list_panel: &mut bool,
+    selected_slot: &mut Option<usize>,
     lang: Language,
 ) -> Vec<LibraryUiAction> {
     let mut actions = Vec::new();
@@ -51,6 +53,38 @@ pub fn show_library_view(
         .filter(|(_, c)| !filtering || cassette_matches_query(c, filter_query))
         .map(|(i, _)| i)
         .collect();
+
+    let cols = columns.clamp(2, 10);
+    let mut kb_moved = false;
+    if visible_indices.is_empty() {
+        *selected_slot = None;
+    } else {
+        if let Some(slot) = *selected_slot {
+            if slot >= visible_indices.len() {
+                *selected_slot = Some(visible_indices.len() - 1);
+            }
+        }
+        if !ui.ctx().wants_keyboard_input() {
+            let last = visible_indices.len() - 1;
+            if ui.input(|i| i.key_pressed(Key::ArrowRight)) {
+                *selected_slot = Some(selected_slot.map_or(0, |s| (s + 1).min(last)));
+                kb_moved = true;
+            } else if ui.input(|i| i.key_pressed(Key::ArrowLeft)) {
+                *selected_slot = Some(selected_slot.map_or(0, |s| s.saturating_sub(1)));
+                kb_moved = true;
+            } else if ui.input(|i| i.key_pressed(Key::ArrowDown)) {
+                *selected_slot = Some(selected_slot.map_or(0, |s| (s + cols).min(last)));
+                kb_moved = true;
+            } else if ui.input(|i| i.key_pressed(Key::ArrowUp)) {
+                *selected_slot = Some(selected_slot.map_or(0, |s| s.saturating_sub(cols)));
+                kb_moved = true;
+            } else if ui.input(|i| i.key_pressed(Key::Enter)) {
+                if let Some(slot) = *selected_slot {
+                    actions.push(LibraryUiAction::SelectCassette(visible_indices[slot]));
+                }
+            }
+        }
+    }
 
     // Top subtle shelf bar with live search input field
     Frame::new()
@@ -92,6 +126,15 @@ pub fn show_library_view(
                 if ui.button(format!("+ {}", tr(lang, "Add folder..."))).clicked() {
                     actions.push(LibraryUiAction::OpenAddFolderDialog);
                 }
+                ui.menu_button(format!("+ {}", tr(lang, "New blank cassette")), |ui| {
+                    for &mins in Cassette::BLANK_TAPE_LENGTHS {
+                        let lbl = format!("C-{mins}  ({} min / side)", mins / 2);
+                        if ui.button(lbl).clicked() {
+                            actions.push(LibraryUiAction::CreateBlankCassette(mins));
+                            ui.close_menu();
+                        }
+                    }
+                });
                 if !CassetteLibrary::cassettes_are_sorted(cassettes)
                     && ui
                         .button(tr(lang, "Sort"))
@@ -157,7 +200,6 @@ pub fn show_library_view(
         return actions;
     }
 
-    let cols = columns.clamp(2, 10);
     let total_avail = ui.available_size();
     let list_gap = if *show_list_panel { 10.0 } else { 0.0 };
     let list_w = if *show_list_panel {
@@ -217,7 +259,12 @@ pub fn show_library_view(
                                                 );
 
                                                 // Selection highlight stays strictly INSIDE card_rect (wraps image + caption cleanly)
-                                                if resp.hovered() {
+                                                let kb_selected = *selected_slot == Some(slot_idx);
+                                                if kb_selected && kb_moved {
+                                                    ui.scroll_to_rect(card_rect, None);
+                                                }
+                                                let highlighted = resp.hovered() || kb_selected;
+                                                if highlighted {
                                                     ui.painter().rect_filled(
                                                         card_rect,
                                                         CornerRadius::same(10),
@@ -275,6 +322,7 @@ pub fn show_library_view(
                                                 );
 
                                                 if resp.clicked() {
+                                                    *selected_slot = Some(slot_idx);
                                                     actions.push(LibraryUiAction::SelectCassette(orig_idx));
                                                 }
 
@@ -293,6 +341,14 @@ pub fn show_library_view(
                                                         actions.push(LibraryUiAction::EditContent(orig_idx));
                                                         ui.close_menu();
                                                     }
+                                                    ui.menu_button(tr(lang, "New blank cassette"), |ui| {
+                                                        for &mins in Cassette::BLANK_TAPE_LENGTHS {
+                                                            if ui.button(format!("C-{mins}")).clicked() {
+                                                                actions.push(LibraryUiAction::CreateBlankCassette(mins));
+                                                                ui.close_menu();
+                                                            }
+                                                        }
+                                                    });
                                                     ui.separator();
                                                     if ui.button(tr(lang, "Delete")).clicked() {
                                                         actions.push(LibraryUiAction::DeleteCassette(orig_idx));

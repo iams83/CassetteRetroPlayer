@@ -155,6 +155,31 @@ mod tests {
     }
 
     #[test]
+    fn blank_cassette_roundtrips_tape_minutes_and_balances_both_sides() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".cassettelibrary.json");
+
+        let mut lib = CassetteLibrary::default();
+        let blank = Cassette::create_blank(90, CassetteDesignModel::default());
+        assert_eq!(blank.tape_length_minutes(), 90);
+        assert!((blank.side_a.duration_seconds() - 2700.0).abs() < 1.0);
+        assert!((blank.side_b.duration_seconds() - 2700.0).abs() < 1.0);
+        lib.add(blank);
+
+        let mut store = LibraryStorage::new(path.clone());
+        store.save(&lib).unwrap();
+
+        let mut store2 = LibraryStorage::new(path);
+        let report = store2.load(|_| None);
+        assert!(!report.incomplete);
+        assert_eq!(report.library.cassettes.len(), 1);
+        let loaded = &report.library.cassettes[0];
+        assert_eq!(loaded.tape_minutes, 90);
+        assert_eq!(loaded.tape_length_minutes(), 90);
+        assert!((loaded.side_a.duration_seconds() - 2700.0).abs() < 1.0);
+    }
+
+    #[test]
     fn real_user_library_parses_if_present() {
         let user_lib = LibraryStorage::default_path();
         if user_lib.is_file() {

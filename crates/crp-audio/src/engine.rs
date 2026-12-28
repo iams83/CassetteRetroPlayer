@@ -1,13 +1,15 @@
 use crate::decoder::{BlankTapeGenerator, StreamDecoder};
 use crate::mechanic::{MechanicBank, MechanicSound};
 use crate::meter::LevelMeter;
+use crate::tape_stage::TapeStage;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, StreamConfig};
 use crossbeam_channel::{Receiver, Sender, unbounded};
+use crp_core::model::TapeType;
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use ringbuf::HeapRb;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -34,6 +36,11 @@ pub enum AudioCommand {
     SetWinding(bool),
     SetMechanicEnabled(bool),
     SetMechanicVolume(u8),
+    SetTapeSound {
+        enabled: bool,
+        tape_type: TapeType,
+        dolby_nr: bool,
+    },
     Shutdown,
 }
 
@@ -52,10 +59,20 @@ struct SharedAudioParams {
     mechanic_enabled: AtomicBool,
     winding: AtomicBool,
     flush_ring: AtomicBool,
+    tape_enabled: AtomicBool,
+    tape_type: AtomicU8,
+    dolby_nr: AtomicBool,
 }
 
 impl SharedAudioParams {
-    fn new(master_vol: u8, mechanic_vol: u8, mechanic_enabled: bool) -> Self {
+    fn new(
+        master_vol: u8,
+        mechanic_vol: u8,
+        mechanic_enabled: bool,
+        tape_enabled: bool,
+        tape_type: TapeType,
+        dolby_nr: bool,
+    ) -> Self {
         Self {
             master_gain: AtomicU32::new(vol_to_linear(master_vol).to_bits()),
             loudness_gain: AtomicU32::new(1.0f32.to_bits()),
@@ -64,6 +81,9 @@ impl SharedAudioParams {
             mechanic_enabled: AtomicBool::new(mechanic_enabled),
             winding: AtomicBool::new(false),
             flush_ring: AtomicBool::new(false),
+            tape_enabled: AtomicBool::new(tape_enabled),
+            tape_type: AtomicU8::new(tape_type.to_u8()),
+            dolby_nr: AtomicBool::new(dolby_nr),
         }
     }
 }
@@ -91,12 +111,23 @@ pub struct AudioEngine {
 }
 
 impl AudioEngine {
-    pub fn start(silent: bool, master_volume: u8, mechanic_volume: u8, mechanic_enabled: bool) -> Self {
+    pub fn start(
+        silent: bool,
+        master_volume: u8,
+        mechanic_volume: u8,
+        mechanic_enabled: bool,
+        tape_enabled: bool,
+        tape_type: TapeType,
+        dolby_nr: bool,
+    ) -> Self {
         let meter = Arc::new(LevelMeter::new());
         let params = Arc::new(SharedAudioParams::new(
             master_volume,
             mechanic_volume,
             mechanic_enabled,
+            tape_enabled,
+            tape_type,
+            dolby_nr,
         ));
         let (cmd_tx, cmd_rx) = unbounded::<AudioCommand>();
         let (event_tx, event_rx) = unbounded::<AudioEvent>();
@@ -191,6 +222,16 @@ impl AudioEngine {
                 let active = *w && self.params.mechanic_enabled.load(Ordering::Relaxed);
                 self.params.winding.store(active, Ordering::Relaxed);
             }
+            AudioCommand::SetTapeSound {
+                enabled,
+                tape_type,
+                dolby_nr,
+            } => {
+                self.params.tape_type.store(tape_type.to_u8(), Ordering::Relaxed);
+                self.params.dolby_nr.store(*dolby_nr, Ordering::Relaxed);
+                self.params.tape_enabled.store(*enabled, Ordering::Relaxed);
+                return;
+            }
             AudioCommand::PlayMechanic(s) => {
                 if self.params.mechanic_enabled.load(Ordering::Relaxed) && *s != MechanicSound::Wind
                 {
@@ -237,6 +278,12 @@ fn open_output_stream(
     let config: StreamConfig = supported.into();
 
     let bank = MechanicBank::render_for_rate(sample_rate);
+    let mut tape_stage = TapeStage::new(
+        sample_rate,
+        params.tape_enabled.load(Ordering::Relaxed),
+        TapeType::from_u8(params.tape_type.load(Ordering::Relaxed)),
+        params.dolby_nr.load(Ordering::Relaxed),
+    );
     let mut active_oneshots: Vec<ActiveOneShot> = Vec::with_capacity(8);
     let mut wind_cursor = 0usize;
     let mut smoothed_gain = f32::from_bits(params.master_gain.load(Ordering::Relaxed));
@@ -264,6 +311,9 @@ fn open_output_stream(
         let mech_enabled = params.mechanic_enabled.load(Ordering::Relaxed);
         let mech_vol = f32::from_bits(params.mechanic_volume.load(Ordering::Relaxed));
         let winding = params.winding.load(Ordering::Relaxed) && mech_enabled;
+        let tape_enabled = params.tape_enabled.load(Ordering::Relaxed);
+        let tape_type = TapeType::from_u8(params.tape_type.load(Ordering::Relaxed));
+        let dolby_nr = params.dolby_nr.load(Ordering::Relaxed);
 
         let mut had_music = false;
         meter_scratch.clear();
@@ -281,6 +331,7 @@ fn open_output_stream(
             };
 
             if had_music {
+                tape_stage.process_frame(&mut l, &mut r, tape_enabled, tape_type, dolby_nr);
                 meter_scratch.push(l);
                 meter_scratch.push(r);
             }

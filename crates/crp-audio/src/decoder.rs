@@ -265,8 +265,9 @@ impl BlankTapeGenerator {
             let wr = self.next_white();
             self.lp_l += 0.06 * (wl - self.lp_l);
             self.lp_r += 0.06 * (wr - self.lp_r);
-            out.push(self.lp_l * 0.015);
-            out.push(self.lp_r * 0.015);
+            // Warm analog blank-tape floor: gentle brown body + subtle air hiss
+            out.push(self.lp_l * 0.018 + wl * 0.0022);
+            out.push(self.lp_r * 0.018 + wr * 0.0022);
         }
         self.remaining_samples -= n as u64;
         self.played_samples += n as u64;
