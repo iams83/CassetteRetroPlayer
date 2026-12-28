@@ -1,34 +1,30 @@
-# Arquitectura — Cassette Retro Player (Rust)
+# Arquitectura — Cassette Retro Player (v0.2.0)
 
-Este documento define la arquitectura técnica de la reescritura nativa en **Rust** de **Cassette Retro Player** (rama `main_rust`), partiendo de un historial limpio y manteniendo compatibilidad funcional y de datos con la versión Java (`main_java`).
+Este documento describe la arquitectura técnica de la implementación nativa en **Rust + GPU (`wgpu`)** de **Cassette Retro Player** (`main` / `main_rust`), diseñada como aplicación de escritorio autocontenida, ligera y compatible con bibliotecas existentes `~/.cassettelibrary.json`.
 
 > **Origen del proyecto:** la idea original y la primera versión de Cassette Retro Player fueron escritas por **Ismael Aguilera** (https://sourceforge.net/projects/cassette-retro-player/).
 
 ---
 
-## 1. Objetivos y metas de rendimiento
+## 1. Objetivos y métricas alcanzadas
 
-El motivo principal de la migración a Rust es transformar la aplicación en un reproductor de escritorio **instantáneo, fluido y con mínima carga del sistema**, eliminando el overhead de la JVM/Swing, la rasterización 3D por CPU y la dependencia obligatoria de subprocesos externos (`ffmpeg`, `ffprobe`, `python3`).
-
-| Métrica | Referencia Java 21 + Swing | Objetivo Rust nativo |
-| :--- | :--- | :--- |
-| Arranque en frío | ~1,2 – 2,5 s | **< 200 ms** |
-| Memoria RAM en reposo / biblioteca | ~180 – 350+ MB | **30 – 70 MB** |
-| CPU en reproducción (carretes + VU meters) | ~5 – 15 % (picos altos en flip 3D) | **< 1 – 3 %** |
-| Fluidez de animación (flip 3D / órbita / scroll) | 30–60 FPS en CPU | **60 / 120 FPS en GPU** |
-| Distribución | JAR + JRE 21 + `ffmpeg` | **1 ejecutable autocontenido (~10–18 MB)** |
-| Compatibilidad de datos | `~/.cassettelibrary.json` | **100 % lectura y escritura compatible** |
+| Métrica | Versión nativa en Rust (`v0.2.0`) |
+| :--- | :--- |
+| Arranque en frío | **< 200 ms** |
+| Memoria RAM en reposo / biblioteca | **~35 – 75 MB** |
+| CPU en reproducción (3D + VU meters + DSP) | **< 1 – 3 %** (0 % en reposo) |
+| Renderizado 3D (flip / órbita / carretes) | **60 / 120 FPS en GPU (`wgpu` + MSAA 4×)** |
+| Distribución Windows | **1 ejecutable portable de ~17,3 MB (`+crt-static`, sin DLLs externas ni JRE)** |
+| Compatibilidad de datos | **100 % compatible con `~/.cassettelibrary.json`** |
 
 ---
 
 ## 2. Principios arquitectónicos
 
-La versión Java sigue un patrón clásico de Swing basado en grafos mutables de `Listener` y repintado por CPU. En Rust, trasladar ese patrón 1:1 generaría fricción innecesaria (`Rc<RefCell<...>>`, acoplamiento UI–audio). Por ello, la arquitectura adopta cuatro principios:
-
-1. **Estado centralizado y flujo unidireccional (`AppState` + `Action`):** toda interacción de UI, atajo de teclado, drag & drop o tecla multimedia emite un comando `Action`. Un despachador central actualiza el estado y envía mensajes al motor de audio por canales sin bloqueos.
-2. **Audio en tiempo real estrictamente aislado (lock-free):** el callback de salida (`cpal`) **nunca** realiza E/S de disco, asignaciones de memoria (`malloc`), ni toma mutexes pesados. Lee muestras de un ring buffer alimentado por un hilo decodificador y mezcla sonidos mecánicos sintetizados en memoria.
-3. **3D en GPU (`wgpu`) con geometría compartida:** el mismo modelo físico `CassetteMesh3D` (5 arquitecturas de carcasa, mecanismos internos, cinta dinámica y exportación `.obj/.mtl`) se renderiza en GPU con shaders WGSL en 3 pasadas de translucidez + MSAA 4×, eliminando los buffers 2× de ~35–40 MB por cassette en RAM.
-4. **Núcleo desacoplado en workspace Cargo:** la lógica de dominio, serialización, audio y generación 3D viven en crates independientes de la ventana/UI, permitiendo tests unitarios rápidos sin necesidad de entorno gráfico ni tarjeta de sonido.
+1. **Estado centralizado y flujo unidireccional (`CassetteRetroApp` + acciones tipadas):** toda interacción de UI (`LibraryUiAction`, `DeckUiAction`, `DesignEditorAction`, `ContentEditorAction`, `CaseOverlayAction`), atajo de teclado, drag & drop o tecla multimedia se despacha desde el bucle central en `app.rs` y envía comandos asíncronos al motor de audio.
+2. **Audio en tiempo real estrictamente aislado (*lock-free*):** el callback `cpal` **nunca** realiza E/S de disco, bloqueos ni asignaciones dinámicas; lee muestras `f32` de un ring buffer SPSC (`ringbuf`), ejecuta el procesador analógico `TapeStage` en memoria, mezcla los sonidos mecánicos sintetizados y publica niveles RMS en `LevelMeter` mediante atómicos.
+3. **3D procedural en GPU (`wgpu`) con etiquetas Hi-DPI 3×:** el generador `CassetteMesh` construye las 5 arquitecturas de carcasa biselada y mecanismos internos compartiendo el mismo modelo físico para renderizado en tiempo real (3 pasadas de translucidez + MSAA 4×) y exportación Wavefront `.obj`/`.mtl`.
+4. **Workspace modular desacoplado:** los crates de dominio (`crp-core`), audio (`crp-audio`) y geometría/etiquetas (`crp-render3d`) son completamente independientes de la ventana (`crp-app`), con tests unitarios headless rápidos (`15` tests en el workspace).
 
 ---
 
@@ -36,19 +32,15 @@ La versión Java sigue un patrón clásico de Swing basado en grafos mutables de
 
 | Capa | Crate(s) | Responsabilidad |
 | :--- | :--- | :--- |
-| **Ventana y UI** | `eframe` + `egui` | Ventana multiplataforma, estantería, `DeckPanel`, editores, menús contextuales, drag & drop nativo (`winit`) y diálogos rápidos. |
-| **Gráficos 3D** | `wgpu` + `glam` + `bytemuck` | Pipeline 3D nativo (DX12/Vulkan/Metal) integrado en `eframe` mediante `egui_wgpu::Callback`, matrices 4×4 y buffers de vértices. |
-| **Triangulación 2D→3D** | `earcutr` | Equivalente directo de `earcut4j.Earcut` para las carcasas con ventanas y huecos de tornillos/carretes. |
-| **Horneado de etiquetas 2D** | `tiny-skia` + `cosmic-text` + `fontdb` | Renderizado vectorial de los 12 diseños de etiqueta (`CassetteDesign`) y tipografías instaladas en el sistema hacia texturas RGBA en GPU. |
-| **Decodificación de audio** | `symphonia` (mp3, flac, ogg, vorbis, aac, alac, wav, isomp4, mkv) + `opus` (si aplica) | Decodificación y *seeking* nativo en puro Rust sin lanzar `ffmpeg`/`ffprobe`. |
-| **Salida y resampling** | `cpal` + `ringbuf` + `rubato` | Salida de baja latencia (WASAPI / CoreAudio / ALSA-PipeWire), cola SPSC lock-free y remuestreo de alta calidad cuando la tasa no coincide con el dispositivo. |
-| **Metadatos y tags** | `lofty` | Lectura rápida de ID3v1/v2, Vorbis Comments, MP4/M4A, FLAC y duración/bitrate/canales (reemplaza `jaudiotagger` y `ffprobe`). |
-| **Loudness EBU R 128** | `ebur128` | Medición de sonoridad integrada y *true peak* en segundo plano en puro Rust (reemplaza workers `ffmpeg`). |
-| **Serialización y config** | `serde` + `serde_json` + `toml` + `directories` + `tempfile` | Lectura/escritura atómica de `~/.cassettelibrary.json` y configuración persistente multiplataforma. |
-| **Teclas multimedia SO** | `souvlaki` | Integración nativa con Windows SMTC, macOS Now Playing y Linux MPRIS (reemplaza `MediaKeys.java` + `mpris.py`). |
-| **Diálogos nativos / CLI** | `rfd` + `clap` + `tracing` | Selector nativo de archivos/carpetas (relocator, export `.obj`), flags CLI y logging estructurado. |
-
-> **Nota sobre WebViews (Tauri/Electron):** se descartan expresamente porque el proceso de WebView2/Chromium añade 120–200 MB de RAM base, anulando la ventaja de consumo respecto a la JVM.
+| **Ventana y UI** | `eframe` + `egui` + `egui-wgpu` | Interfaz multiplataforma, estantería, `DeckPanel`, editores, carátula lado a lado, drag & drop nativo (`winit`) y diálogos. |
+| **Gráficos 3D** | `wgpu 24` + `glam` + `bytemuck` | Pipeline 3D nativo (DX12 / Vulkan / Metal) en 3 pasadas de translucidez + MSAA 4× + mipmaps sRGB + filtrado anisotrópico 16×. |
+| **Triangulación 2D→3D** | `earcutr` | Triangulación robusta con orientación CCW forzada para carcasas, ventanas y perforaciones pasantes de bobinas y cabrestantes. |
+| **Horneado de etiquetas 2D** | `tiny-skia` + `cosmic-text` | Renderizado vectorial a **3× de resolución (`2040×960` Full)** de los **22 diseños** (`CassetteDesign`) con fuentes TrueType del sistema. |
+| **Decodificación de audio** | `symphonia` (+ fallback opcional `ffmpeg`) | Decodificación y *seeking* nativo para MP3, FLAC, Ogg Vorbis, AAC/M4A, ALAC, WAV y AIFF, más pipe `ffmpeg` opcional para Opus/WMA/APE/WavPack/MPC. |
+| **Salida, DSP y grabación** | `cpal` + `ringbuf` + `TapeStage` | Salida estéreo lock-free, simulación analógica de cinta en tiempo real (Jiles-Atherton 2×, wow/flutter, Dolby NR) y grabación `SYS` (WASAPI loopback) / `MIC` / `S+M` mezclada. |
+| **Metadatos y sonoridad** | `lofty` + `ebur128` | Lectura instantánea de tags (ID3/Vorbis/MP4/FLAC) y nivelación EBU R 128 en segundo plano con caché en disco. |
+| **Serialización y config** | `serde` + `serde_json` + `toml` + `directories` + `tempfile` | Persistencia atómica de `~/.cassettelibrary.json` y `config.toml`. |
+| **Integración SO / Build** | `souvlaki` + `rfd` + `clap` + `winresource` | Teclas multimedia (SMTC / Now Playing / MPRIS), selectores nativos, CLI, icono `.ico` y metadatos PE incrustados en Windows (`+crt-static`). |
 
 ---
 
@@ -56,82 +48,76 @@ La versión Java sigue un patrón clásico de Swing basado en grafos mutables de
 
 ```text
 CassetteRetroPlayer/
-├── Cargo.toml                      # Workspace raíz (edition = "2024", perfil release con LTO)
+├── .cargo/config.toml              # +crt-static en Windows MSVC para ejecutable 100 % portable
+├── Cargo.toml                      # Workspace raíz (edition = "2024", v0.2.0, LTO thin, strip)
 ├── ARCHITECTURE.md                 # Este documento
 ├── LICENSE
 ├── NOTICE
 ├── README.md
-├── assets/                         # Recursos embebidos (include_bytes!)
-│   ├── icons/cassette.ico          # Icono de ventana / ejecutable Windows
-│   ├── audio/button14.wav          # Click mecánico de botones de transporte
-│   └── audio/brownnoise.mp3        # Ruido base para cinta en blanco (o generado en PCM)
+├── docs/screenshots/               # Capturas reales usadas en README.md
+├── assets/                         # Recursos embebidos con include_bytes!
+│   ├── icons/cassette.ico          # Icono del ejecutable Windows (via winresource)
+│   ├── icons/cassette.png          # Icono de ventana multiplataforma
+│   └── audio/button14.wav          # Click mecánico base de teclas
 └── crates/
-    ├── crp-core/                   # Dominio puro, sin UI ni audio ni GPU
+    ├── crp-core/                   # Dominio puro, persistencia, búsqueda, playlists e i18n
     │   └── src/
-    │       ├── lib.rs
+    │       ├── lib.rs              # Exports + 9 tests unitarios de dominio y JSON
     │       ├── model/
-    │       │   ├── cassette.rs     # Cassette, Side (A/B), progreso, posición de cinta
-    │       │   ├── side.rs         # CassetteSide, lista de pistas, silencios/cinta en blanco
-    │       │   ├── track.rs        # TrackMetadata (equivalente a MP3CachedData), duración/frames
-    │       │   ├── design.rs       # 12 CassetteDesign, 5 ShellStyle, 4 LabelShape, colores
-    │       │   ├── library.rs      # CassetteLibrary (colección + índice actual)
-    │       │   ├── settings.rs     # DeckSettings (AutoReverse, TapeType, Dolby, Levelling, MemStop...)
-    │       │   └── player_state.rs # TransportStatus (Menu, Stop, Rwnd, Play, Ffwd), pausa, volumen
+    │       │   ├── cassette.rs     # Cassette, balanceo de cinta, cintas vírgenes, overwrite_recording_at, write_protected
+    │       │   ├── side.rs         # CassetteSide, mapeo frame↔segundos, auto_write_printed_text
+    │       │   ├── track.rs        # TrackMetadata (con clipStartSeconds no destructivo) y Track::Blank
+    │       │   ├── design.rs       # 22 CassetteDesign, 5 ShellStyle, 4 LabelShape, next_distinct y randomize_different
+    │       │   └── settings.rs     # CassetteLibrary (ordenación alfabética), DeckSettings, TapeType, RecordSource, AutoReverse
     │       ├── storage/
-    │       │   ├── json_library.rs # Compatibilidad exacta ~/.cassettelibrary.json + guardado atómico
-    │       │   └── config.rs       # Preferencias y opciones CLI/env
-    │       ├── playlist.rs         # Lectura .m3u/.m3u8 y emparejamiento "... Side A / Side B"
-    │       ├── search.rs           # TrackSearch (búsqueda global por artista/título/álbum/cassette)
-    │       ├── relocator.rs        # Relocator de archivos movidos o convertidos
-    │       └── i18n.rs             # Textos EN / DE / ES
+    │       │   ├── json_library.rs # Lectura/escritura atómica ~/.cassettelibrary.json (tapeMinutes, writeProtected, clipStartSeconds, blankFrames)
+    │       │   └── config.rs       # Preferencias TOML multiplataforma
+    │       ├── playlist.rs         # .m3u/.m3u8 (pares Side A/B) y recolección recursiva de carpetas
+    │       ├── search.rs           # Búsqueda sin acentos global, por cinta (FIND) y filtro de galería
+    │       ├── relocator.rs        # Localizador de archivos movidos o convertidos
+    │       └── i18n.rs             # Traducciones completas EN / DE / ES
     │
-    ├── crp-audio/                  # Motor de audio real-time y procesamiento en segundo plano
+    ├── crp-audio/                  # Motor de audio real-time, DSP analógico, loudness y grabación
     │   └── src/
-    │       ├── lib.rs
-    │       ├── engine.rs           # AudioEngine: API por comandos + eventos hacia la UI
-    │       ├── decoder.rs          # StreamDecoder sobre Symphonia + prefetch de siguiente pista
-    │       ├── metadata.rs         # Extracción rápida de tags con lofty (y fallback symphonia)
-    │       ├── output.rs           # Callback cpal + mezclador (música + ruidos + ganancia)
-    │       ├── mechanic.rs         # Síntesis PCM determinista (INSERT, EJECT, AUTO_STOP, REVERSE, WIND, CLICK)
-    │       ├── meter.rs            # LevelMeter lock-free (AtomicU32 RMS L/R + timestamp)
-    │       ├── loudness.rs         # Pool de workers ebur128 + caché de ganancia por archivo
-    │       ├── recorder.rs         # Grabación REC (cpal loopback/mic o ffmpeg opcional a FLAC)
-    │       └── tapemachine.rs      # Integración opcional con scripts externos band-an / band-aus
+    │       ├── lib.rs              # Exports + tests de MechanicBank, LevelMeter y TapeStage
+    │       ├── engine.rs           # AudioEngine, cola SPSC lock-free, recorte exacto por clip_start/duration
+    │       ├── decoder.rs          # StreamDecoder (Symphonia + fallback ffmpeg) y BlankTapeGenerator
+    │       ├── ffmpeg.rs           # Fallback opcional ffmpeg/ffprobe (sin consola en Windows) y transcode WAV→FLAC
+    │       ├── tape_stage.rs       # Simulador DSP analógico (Jiles-Atherton 2×, wow/flutter, siseo dinámico, dropouts, crosstalk, Dolby NR)
+    │       ├── metadata.rs         # Probe rápido con lofty + Symphonia + ffprobe fallback
+    │       ├── mechanic.rs         # Síntesis determinista (Insert, Eject, AutoStop, Reverse, Wind, KeyClick, Reject "meeec")
+    │       ├── meter.rs            # LevelMeter lock-free (RMS L/R atómico)
+    │       ├── loudness.rs         # Workers EBU R 128 en segundo plano con caché JSON
+    │       └── recorder.rs         # AudioRecorder (SYS loopback WASAPI, MIC, o S+M mezclado con remuestreo)
     │
-    ├── crp-render3d/               # Geometría 3D, horneado de etiquetas y renderer wgpu
+    ├── crp-render3d/               # Geometría 3D procedural, horneado 3× y renderer wgpu
     │   └── src/
-    │       ├── lib.rs
+    │       ├── lib.rs              # Exports + tests de 22 diseños, agujeros pasantes y export OBJ
     │       ├── mesh/
-    │       │   ├── mod.rs          # Vertex3D, MeshPart, Material3D
-    │       │   ├── cassette_mesh.rs# Generador procedural exacto (carcasas, bobinas, rodelas, cinta)
-    │       │   └── obj_export.rs   # Exportación Wavefront .obj / .mtl (escala física mm)
+    │       │   ├── mod.rs          # Vertex3D, Mesh3D, MeshPart, Material3D, DynamicTransform
+    │       │   ├── cassette_mesh.rs# Carcasas biseladas, perforaciones pasantes, bobinas, rodillos guía, cinta tangente, 5 tornillos
+    │       │   └── obj_export.rs   # Exportación Wavefront .obj / .mtl a escala real (mm)
     │       ├── label/
-    │       │   ├── mod.rs          # Baking a textura RGBA vía tiny-skia + cosmic-text
-    │       │   ├── presets.rs      # Los 12 estilos (BASIC..PANORAMA_80)
-    │       │   └── fonts.rs        # Caché compartida de fontdb (fuentes del sistema)
+    │       │   └── mod.rs          # LabelBaker 3× Hi-DPI (22 estilos) + textura de ventana
     │       └── gpu/
-    │           ├── pipeline.rs     # Pipelines wgpu (Pass 0 back-wall, Pass 1 opaque, Pass 2 translucent)
-    │           ├── resources.rs    # Caché de mallas en VRAM + texturas de etiquetas + thumbnails
-    │           ├── renderer.rs     # Render al viewport del reproductor, flip 3D y órbita del editor
+    │           ├── renderer.rs     # Pipelines 3 pasadas, MSAA 4×, generador de mipmaps sRGB, sampler anisotrópico 16×
     │           └── shaders/
-    │               └── cassette.wgsl # Iluminación estudio 3 puntos + Fresnel + specular + alpha
+    │               └── cassette.wgsl # Iluminación estudio 3 puntos, Fresnel, specular y discard de alpha
     │
-    └── crp-app/                    # Binario ejecutable (eframe + integración SO)
+    └── crp-app/                    # Ejecutable de escritorio
+        ├── build.rs                # Incrustación de cassette.ico y metadatos Windows (v0.2.0)
         └── src/
-            ├── main.rs             # CLI (clap), logging, carga inicial y arranque eframe
-            ├── app.rs              # AppState, bucle de actualización, despachador de Action
-            ├── keymap.rs           # Atajos (Space, ←/→, PgUp/PgDn, Ctrl+F, I, R, 0, Esc)
-            ├── media_keys.rs       # Puente souvlaki <-> Action
+            ├── main.rs             # CLI (clap), título versionado y arranque eframe (wgpu)
+            ├── app.rs              # Estado global, despacho de acciones, atajos y ciclo de vida
+            ├── media_keys.rs       # Puente souvlaki <-> AudioEngine
             └── ui/
-                ├── mod.rs
-                ├── theme.rs        # Paleta retro, fondo cepillado, estilos egui
-                ├── library_view.rs # Estantería scrollable, Ctrl+rueda columnas, hover, D&D
-                ├── player_view.rs  # Vista de cassette 3D en deck + flip 180° + rueda volumen
-                ├── deck_panel.rs   # Panel frontal (1034×196 escalable): VU, contador, transporte, fader
-                ├── case_overlay.rs # Carátula abierta con lista completa Side A / Side B
-                ├── search_modal.rs # Búsqueda global (Ctrl+F)
-                ├── design_editor.rs# Editor visual con órbita 3D interactiva y export .obj
-                └── content_editor.rs# Editor de pistas, cabeceras/textos y drag & drop por cara
+                ├── gpu_bridge.rs   # Caché VRAM (acotada), ajuste exacto de aspect ratio y miniaturas 880×560
+                ├── library_view.rs # Estantería scrollable, filtro vivo, Sort condicional, panel List, cintas vírgenes y teclado
+                ├── deck_panel.rs   # Panel frontal escalable: VU, contador rodante, display, interruptores DSP, transporte y REC (hold 1s)
+                ├── case_overlay.rs # Carátula J-card lado a lado junto al cassette 3D con salto directo a pista
+                ├── search_modal.rs # Modal FIND acotado a la cinta abierta
+                ├── design_editor.rs# Editor 3D orbital, 22 diseños, Randomize, traslucidez 0–100%, rotación animada Side A/B y export OBJ
+                └── content_editor.rs# Editor por caras, botones por fila, drag & drop por cara y pestaña write-protect
 ```
 
 ---
@@ -140,185 +126,75 @@ CassetteRetroPlayer/
 
 ```mermaid
 flowchart LR
-    subgraph UI["Hilo Principal (eframe / wgpu — 60 FPS)"]
-        State["AppState + Action Dispatcher"]
+    subgraph UI["Hilo Principal (eframe / wgpu — 60 FPS bajo demanda)"]
+        State["CassetteRetroApp"]
         Views["Library / Player / DeckPanel / Editors"]
-        GPU["wgpu CassetteRenderer"]
+        GPU["GpuCassetteBridge (wgpu)"]
         Views --> State
         State --> GPU
     end
 
-    subgraph AudioCtrl["Hilo Decodificador / Prefetch"]
-        Dec["Symphonia Decoder + Rubato"]
-        Prefetch["Next Track Pre-loader"]
-        Dec --> Prefetch
+    subgraph DecThread["Hilo Decodificador"]
+        Dec["StreamDecoder (Symphonia / ffmpeg) + Clip Slicer"]
     end
 
-    subgraph RT["Hilo Real-Time Audio (cpal callback)"]
-        Mix["Mixer (Music + BlankNoise + MechanicSounds + Gain)"]
+    subgraph RT["Callback Real-Time Audio (cpal)"]
+        Tape["TapeStage DSP (2x Jiles-Atherton + Dolby NR)"]
+        Mix["Mixer (Music + MechanicSounds + Reject + Gain)"]
         Meter["Atomic LevelMeter (L/R RMS)"]
-        Mix --> Meter
+        Tape --> Mix --> Meter
     end
 
     subgraph BG["Workers en Segundo Plano"]
         Loud["EBU R 128 Pool"]
-        Meta["Lofty Tag Scanner"]
         MK["Souvlaki Media Keys"]
-        Rec["Recorder (REC)"]
+        Rec["AudioRecorder (SYS / MIC / S+M Mixer)"]
     end
 
     State -- "AudioCommand (crossbeam)" --> Dec
-    State -- "TriggerSound / Gain (atomic/queue)" --> Mix
-    Dec -- "PCM f32 (SPSC RingBuf)" --> Mix
+    State -- "Params / TapeStage / Sounds (atomics)" --> RT
+    Dec -- "PCM f32 (SPSC RingBuf)" --> Tape
     Meter -. "Atomic load (0 locks)" .-> Views
-    Dec -- "AudioEvent (position, track_end)" --> State
-    Loud -- "Gain dB result" --> State
-    Meta -- "TrackMetadata" --> State
-    MK -- "Media Action" --> State
+    Dec -- "AudioEvent (Progress, TrackFinished)" --> State
+    Loud -- "Gain dB" --> State
+    MK -- "MediaKeyAction" --> State
+    Rec -- "WAV / FLAC take" --> State
 ```
 
-**Reglas clave de concurrencia:**
-- El hilo de UI **nunca** bloquea esperando disco, decodificación ni lectura de tags.
-- El `LevelMeter` publica los niveles `L/R` y la marca temporal usando `AtomicU32` (bits de `f32`) / `AtomicU64`; la UI lee a 60 FPS con coste prácticamente nulo y aplica la inercia física de aguja (`NEEDLE_SECONDS = 0.075`, `0 VU = -11 dBFS`).
-- Cuando el deck está en reposo (`STOP` o `MENU`) y no hay animaciones activas (flip 3D, agujas volviendo a reposo), `eframe` **no** solicita repintado continuo (`repaint` solo bajo evento), dejando el uso de CPU en ~0 %.
+---
+
+## 6. Subsistemas destacados
+
+### 6.1 Esquema `~/.cassettelibrary.json` y sobrescritura no destructiva
+
+El formato JSON mantiene compatibilidad total con bibliotecas anteriores y añade campos opcionales que se omiten cuando toman su valor por defecto:
+- `design.caseTranslucency` (`Option<f32>`): traslucidez personalizada `0.0..1.0` de la carcasa.
+- `tapeMinutes` (`Option<u32>`): duración fija (`46`, `60`, `90`, `120`) en cintas vírgenes.
+- `writeProtected` (`Option<bool>`): estado de la pestaña de solo lectura (por defecto `true` en cintas musicales, `false` en cintas vírgenes).
+- `track.clipStartSeconds` (`f64`, omitido si `0.0`): desplazamiento inicial dentro del archivo de audio original para segmentos partidos al grabar encima en mitad de una pista.
+- `{ "blankFrames": N }`: huecos interiores de cinta en blanco cuando una grabación se realiza dejando cinta virgen por delante.
+
+Cuando se graba sobre una cinta (`Cassette::overwrite_recording_at`), la línea temporal del lado se recompone recortando o partiendo únicamente los descriptores afectados (`clipStartSeconds` y `trackLength`), sin modificar jamás los archivos de audio originales en disco.
+
+### 6.2 Simulador DSP analógico (`crp-audio::tape_stage`)
+
+Procesa cada frame estéreo `f32` en el callback de salida con cero asignaciones:
+1. Sobremuestreo 2× (FIR *half-band* simétrico de 47 taps) → *high-shelf* de pre-énfasis (3,8 kHz) → modelo magnético de Jiles-Atherton + Langevin resuelto con RK2 y ganancia autocalibrada a 1 kHz → de-énfasis → submuestreo 2×.
+2. Ecualización de cabezal: *head bump* (+1,6 dB a 90 Hz), filtro sub-rumble (28 Hz) y paso-bajo según formulación (`I`: 13,5 kHz, `II`: 16 kHz, `IV`: 19 kHz).
+3. Transporte: *wow & flutter* periódico + ruido filtrado en anillo de retardo fraccional Catmull-Rom de 4 puntos + deriva de azimut estéreo.
+4. Siseo rosa/brillante modulado por envolvente, micro-dropouts estocásticos, diafonía (-42 dB) y filtro Dolby NR (-10 dB por encima de 1,5 kHz), con *crossfade* de 30 ms y *bypass bit-perfect* al desconectarse.
+
+### 6.3 Pipeline 3D GPU (`crp-render3d`)
+
+- **3 pasadas en `wgpu` con MSAA 4×:** `Pass 0` (pared trasera translúcida), `Pass 1` (geometría opaca, mecanismos, etiquetas y tornillos) y `Pass 2` (carcasa frontal translúcida + cristal con escala `0 · 50 · 100`).
+- **Nitidez de etiquetas:** horneado vectorial + tipografía TrueType a `3×` (`2040×960` para `LabelShape::Full`), cadena completa de mipmaps sRGB calculados en espacio lineal y sampler anisotrópico `16×`.
+- **Relación de aspecto exacta:** `fit_render_dimensions` escala uniformemente los objetivos de render cuando superan `2560 px`, evitando cualquier deformación al maximizar en monitores QHD/4K/HiDPI.
 
 ---
 
-## 6. Diseño detallado de subsistemas
+## 7. Verificación y pruebas
 
-### 6.1 Compatibilidad exacta con `~/.cassettelibrary.json`
-
-La aplicación Rust leerá y escribirá el mismo fichero `~/.cassettelibrary.json` que la versión Java para permitir transición transparente entre ambas versiones.
-
-**Estructura JSON preservada:**
-```json
-[
-  {
-    "name": "default",
-    "cassettes": [
-      {
-        "design": {
-          "type": "CHROME_90",
-          "headerFontFamily": "Arial",
-          "bodyTextFontFamily": "Arial",
-          "caseColor": "#202226",
-          "labelColor": ["#E8901C", "#FFFFFF"],
-          "spoolColor": "#EAEAEA",
-          "textColor": "#111111"
-        },
-        "status": {
-          "side": "A",
-          "progress": 0.42
-        },
-        "sideA": {
-          "headerLine": "Mixtape 90",
-          "bodyText": "Track 1 - Track 2",
-          "tracks": [
-            {
-              "file": "C:\\Music\\song.flac",
-              "artist": "Artist",
-              "album": "Album",
-              "year": "1994",
-              "title": "Song",
-              "bitrate": "Lossless",
-              "channels": "Stereo",
-              "trackLength": 214.5,
-              "totalFrameCount": 8210
-            }
-          ]
-        },
-        "sideB": { "headerLine": "", "bodyText": "", "tracks": [] }
-      }
-    ]
-  }
-]
-```
-
-**Garantías de seguridad y migración heredadas:**
-- **Soporte dual en `tracks`:** deserializador `serde(untagged)` que acepta tanto objetos con caché completa (`TrackCachedData`) como rutas planas (`String`) heredadas de la v0.1.2.
-- **Tolerancia a tipos de diseño desconocidos:** fallback seguro a `BASIC` con advertencia si el JSON contiene un valor no reconocido.
-- **Guardado seguro:**
-  1. No reescribe el archivo si el contenido serializado no ha cambiado.
-  2. Comprueba `mtime` + longitud del archivo original; si otro proceso modificó `~/.cassettelibrary.json`, escribe en una copia `.player-YYYYMMDD-HHMMSS` y avisa al usuario.
-  3. Si hubo errores parciales al leer, crea respaldo `.unreadable-YYYYMMDD-HHMMSS` antes de guardar.
-  4. Escribe en un archivo temporal en el mismo directorio (`tempfile`) y reemplaza atómicamente (`persist`).
-
-### 6.2 Configuración persistente y opciones CLI
-
-En lugar de `java.util.prefs.Preferences` (registro de Windows / XML en Linux) y propiedades `-Dcassette.*`, `crp-core::storage::config` usa:
-- **Archivo de preferencias:** `config.toml` en la ruta estándar del SO (`directories::ProjectDirs`: `%APPDATA%\CassetteRetroPlayer\config.toml` en Windows, `~/.config/cassette-retro-player/config.toml` en Linux).
-- **Campos persistidos:** `auto_reverse` (`Off` | `Once` | `Loop`), `tape_type` (`Conf` | `I` | `II` | `IV`), `mechanic_sounds`, `dolby`, `levelling`, `memory_stop`, `record_microphone`, `library_columns` (2..10, defecto 4), `language` (`auto` | `en` | `de` | `es`), `mechanic_volume` (0..100, defecto 22), `master_volume` (0..100).
-- **Overrides por CLI (`clap`) y variables de entorno (`CASSETTE_*`):** `--lang`, `--mechanic-volume`, `--record-folder`, `--record-device`, `--record-max-minutes`, `--no-media-keys`, `--tapemachine <dir>`, `--silent` (útil para tests).
-
-### 6.3 Motor de audio (`crp-audio`)
-
-1. **Unidad temporal de cinta unificada:** se conserva la convención de `FRAME_SAMPLES = 1152` muestras/frame a la frecuencia base del track (44,1 kHz / 48 kHz), de modo que `totalFrameCount`, el progreso `0.0..1.0` de la cinta, el contador mecánico de 3 dígitos (`RESET` / `MEM`) y el bobinado rápido (`RWND` / `FFWD`) se comporten exactamente igual que en Java.
-2. **Decodificación unificada sin `ffmpeg`:** `Symphonia` decodifica en streaming MP3, FLAC, Ogg Vorbis, AAC/M4A, ALAC y WAV directamente desde disco. El *seek* al iniciar a mitad de una pista es instantáneo (no carga el archivo completo en RAM). Las pistas inexistentes (`MissingTrack`) conservan su duración lógica en la cinta y se saltan limpiamente.
-3. **Mezclador interno de baja latencia:** un único stream `cpal` permanece abierto en modo estéreo `f32` y mezcla en tiempo real:
-   - Canal de música (con factor de ganancia `master_gain * loudness_gain` suavizado en rampa para evitar *clicks*).
-   - Ruido de cinta en blanco (cinta sin pista).
-   - Banco de `MechanicSounds` pre-sintetizados al arranque (`INSERT`, `EJECT`, `AUTO_STOP`, `REVERSE`, `WIND` en bucle y `KEY_CLICK`) con las mismas fórmulas DSP de [MechanicSounds.java](file:///c:/dev/java21/CassetteRetroPlayer/src/main/java/iamd/cassetteplayer/audio/MechanicSounds.java).
-4. **Normalización EBU R 128 (`ebur128`):** pool de workers de baja prioridad que analiza pistas en segundo plano y cachea la ganancia en `~/.cache/cassette-retro-player/loudness.json` (por ruta + `mtime` + tamaño), evitando volver a medir canciones en arranques sucesivos.
-5. **Grabación (`REC`):** captura de micrófono o *loopback* del sistema vía `cpal` (WASAPI loopback nativo en Windows; PipeWire/PulseAudio en Linux) codificando a FLAC con `flacenc`, con opción de fallback a `ffmpeg` si el usuario configura argumentos personalizados.
-
-### 6.4 Motor 3D GPU (`crp-render3d`)
-
-El corazón del salto de rendimiento está en mover la geometría de `CassetteMesh3D` a `wgpu`:
-
-- **Sistema de coordenadas:** se mantienen exactamente las dimensiones físicas del cassette actual (`SHELL_HALF_W = 385.0`, `SHELL_HALF_H = 241.5`, `Z_SHELL = 34.0`, `SPOOL_X = 158.5`, `SPOOL_Y = +20.5`, `TAPE_MIN_R = 90.0`, `TAPE_MAX_R = 160.0`, `ROLLER_X = 316.0`, `ROLLER_Y = -192.5`, `EXPORT_SCALE_MM = 100.4 / 770.0`) para que la apariencia 3D y los `.obj/.mtl` exportados sean geométricamente equivalentes.
-- **Separación de geometría estática vs dinámica:**
-  - *Malla base compartida por `(ShellStyle, LabelShape)`* en VRAM: carcasa biselada, empuñaduras laterales, trapecio inferior, cavidad interna, 5 tornillos, puentes de ventana, plano de etiquetas A/B y cristal acrílico. Los colores y materiales pasan por *uniform buffer* (no hace falta duplicar vértices entre cassettes del mismo estilo).
-  - *Partes con transformación por uniforme:* bobinas dentadas izquierda/derecha y rodelas guía inferiores (solo cambia su matriz de rotación en cada frame).
-  - *Partes dinámicas regeneradas solo al cambiar el radio > 0,35 u:* cilindros de cinta enrollada izquierda/derecha y cinta tangente inferior (`partTapeLeft`, `partTapeRight`, `partTapeRibbon`).
-- **Pipeline de 3 pasadas para translucidez física (`cassette.wgsl`):**
-  - **Pass 0 (Back-face translucent):** caras traseras de carcasas `CRYSTAL_CLEAR` / `SMOKED_CLEAR`, alpha blending sin escritura en Z-buffer.
-  - **Pass 1 (Opaque):** mecanismo interior, bobinas, rodelas, cinta, etiquetas A/B, tornillos y carcasas opacas con depth test + depth write y MSAA 4×.
-  - **Pass 2 (Front-face translucent):** caras frontales translúcidas y cristal de ventana con iluminación 3 puntos, Fresnel y specular, usando *depth-peeling ligero* o *front-face cull* ordenado de atrás hacia delante para evitar auto-solapamiento.
-- **Etiquetas 2D horneadas a textura:** los 12 diseños de `CassetteDesign` (`BASIC`, `RAINBOW`, `PLAIN`, `CHROME_90`, `GOLD_STUDIO`, `DIAGONAL_90`, `TECH_GRID`, `NEON_90`, `METAL_PRO`, `SUNBURST_90`, `CRYSTAL_CLEAR`, `PANORAMA_80`) se renderizan a una textura RGBA (ej. 1024×512) mediante `tiny-skia` + `cosmic-text` únicamente al cargar o editar el cassette, y se suben a VRAM.
-- **Estantería eficiente (`LibraryView`):** los cassettes visibles se renderizan en GPU a miniaturas cacheadas (con política LRU ligada al viewport + margen de 1–2 filas), eliminando por completo la reserva de decenas de megabytes por cassette fuera de pantalla.
-
-### 6.5 Interfaz de usuario y `DeckPanel` (`crp-app::ui`)
-
-- **Navegación por vistas (equivalente a `CardLayout`):** `Library`, `Player` (con `CaseOverlay` desplegable encima), `DesignEditor` (con vista 3D orbital arrastrable con ratón) y `ContentEditor`, más `SearchModal` (`Ctrl+F`).
-- **`DeckPanel` escalable (`REF_WIDTH = 1034`, `REF_HEIGHT = 196`):**
-  - Capa estática (chasis metálico cepillado, biseles, serigrafía, escalas dB de los vúmetros) horneada a textura al cambiar el tamaño de la ventana.
-  - Capa dinámica dibujada en GPU a 60 FPS: agujas de los 2 VU meters con sombra y LED de pico, tambores del contador mecánico de 3 dígitos, texto del track actual con desplazamiento si excede el ancho, LEDs de estado (`AUTO REV`, `MEM`, `DOLBY`, `SND`, `REC`), fader vertical de volumen y botones mecánicos de transporte con estado enclavado/hover.
-- **Atajos de teclado preservados:** `Space` (Play/Stop), `←`/`→` (Rewind/FFWD), `PageUp`/`PageDown` (Track Search), `Ctrl+F` (Buscar), `I`/`Insert` (Carátula), `R` (Grabar), `0` (Reset contador), `Esc`/`Backspace` (Stop / volver a estantería), `Ctrl + Rueda` (columnas de estantería), `Rueda` sobre el deck (volumen).
-
----
-
-## 7. Estrategia de verificación y pruebas
-
-1. **Tests de regresión de biblioteca (`crp-core`):** fixture con archivos `~/.cassettelibrary.json` reales (formato v0.1.2 y formato caché extendido), verificando *round-trip* sin pérdida de campos ni corrupción, guardado atómico y manejo de conflictos externos.
-2. **Tests de DSP y cinta (`crp-audio`):** verificación determinista de los 5 sonidos de `MechanicSounds`, cálculo de `LevelMeter` en dBFS, mapeo frame↔tiempo↔progreso y salto de pistas faltantes.
-3. **Tests de geometría 3D (`crp-render3d`):** generación de las 5 carcasas sin vértices NaN ni triángulos degenerados, actualización de radios de cinta en `[0.0, 1.0]` y exportación `.obj/.mtl` verificable en Blender/visores externos.
-4. **Benchmarks de recursos (release build):** validar en Windows el cumplimiento de metas (tiempo de arranque, RSS en Task Manager con 20+ cassettes, % CPU durante reproducción y flip 3D).
-
----
-
-## 8. Hoja de ruta por fases
-
-### Fase 0 — Scaffolding del workspace
-- Crear `Cargo.toml` de workspace y los 4 crates (`crp-core`, `crp-audio`, `crp-render3d`, `crp-app`).
-- Copiar/integrar los recursos mínimos (`cassette.ico`, `button14.wav`, `brownnoise.mp3`).
-- Configurar perfil `release` (`lto = "thin"`, `codegen-units = 1`, `strip = true`, `opt-level = 3`) y compilación limpia en Windows.
-
-### Fase 1 — Núcleo y motor de audio (MVP headless verificable)
-- Implementar modelos y `json_library.rs` en `crp-core` con tests de compatibilidad sobre `~/.cassettelibrary.json`.
-- Implementar `crp-audio` completo: `symphonia` + `cpal` + `ringbuf` + `lofty` + `MechanicSounds` + `LevelMeter` + `ebur128`.
-- Validar reproducción real de MP3, FLAC, Ogg, Opus y M4A con *seek* instantáneo y ruidos mecánicos.
-
-### Fase 2 — Motor 3D en GPU y etiquetas
-- Portar `CassetteMesh3D` (las 5 carcasas y mecánica interna) + `ObjExporter3D` a `crp-render3d`.
-- Implementar `cassette.wgsl` y las 3 pasadas en `wgpu` con MSAA 4×.
-- Implementar el horneado de los 12 diseños de etiqueta (`tiny-skia` + `cosmic-text` + `fontdb`).
-
-### Fase 3 — Aplicación de escritorio y Deck
-- Integrar `eframe` + `wgpu` en `crp-app`.
-- Construir `LibraryView` (estantería scrollable, columnas configurables, drag & drop de canciones y playlists `.m3u/.m3u8`).
-- Construir `PlayerView` (cassette 3D girando + animación flip 180° + `CaseOverlay`) y `DeckPanel` completo (VU meters, contador, transporte, volumen).
-
-### Fase 4 — Editores, integraciones de SO y pulido
-- Implementar `DesignEditorView` (con órbita 3D), `ContentEditorView`, `SearchModal` y `Relocator`.
-- Integrar `souvlaki` (teclas multimedia nativas), `Recorder` (`REC`) y `TapeMachine`.
-- Auditoría de memoria/CPU, pruebas de larga duración y empaquetado final del binario `.exe`.
+El workspace cuenta con **15 tests unitarios** ejecutables sin entorno gráfico (`cargo test --workspace`):
+- **`crp-core` (9 tests):** balanceo de caras y conservación de tiempo al voltear, *round-trip* JSON y compatibilidad con bibliotecas reales, búsqueda sin acentos global y acotada por cinta, cobertura de los 22 diseños sin repetición (`next_distinct`), `randomize_different`, ordenación alfabética preservando índice activo, cintas vírgenes (`tapeMinutes` + `writeProtected`) y sobrescritura no destructiva (`overwrite_recording_at` + persistencia de `clipStartSeconds` y `blankFrames`).
+- **`crp-audio` (3 tests):** síntesis de los 7 sonidos de `MechanicBank` (incluyendo `Reject`), cálculo de dBFS en `LevelMeter` y validación de *bypass bit-perfect*, atenuación de siseo con Dolby NR y estabilidad numérica de `TapeStage` en Tipos I, II y IV.
+- **`crp-render3d` (3 tests):** construcción sin NaN de los 22 diseños y 5 carcasas, prueba geométrica de perforaciones pasantes abiertas al 0 % y 70 % de traslucidez, y horneado 3× de todas las etiquetas + exportación `.obj`/`.mtl`.

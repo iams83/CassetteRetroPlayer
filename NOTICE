@@ -4,17 +4,23 @@ Original idea, first version, cassette designs and artwork developed by Ismael A
 (https://sourceforge.net/projects/cassette-retro-player/)
 under the Apache License, Version 2.0.
 
-This repository incorporates substantial enhancements, new features and bug fixes
-originally developed by ro0tf1sh in the cassette-retro-player fork
-(https://github.com/ro0tf1sh/cassette-retro-player, commit 30978f22),
+This repository incorporates substantial enhancements, design ideas, DSP models and bug fixes
+from ro0tf1sh's cassette-retro-player fork
+(https://github.com/ro0tf1sh/cassette-retro-player, up to v0.68 / commit 8a700fb),
+including the tape deck panel, VU meters, EBU R 128 loudness levelling, J-card case inlay,
+track search, missing-files relocator, synthesized mechanic sounds, blank cassettes (tapeMinutes),
+mixed PC+MIC recording concept, and the built-in TapeStage analog cassette DSP model,
 licensed under the Apache License, Version 2.0.
 
-Subsequent major enhancements — including the 3D cassette engine (translucent shells,
-internal guide rollers, tangent tape ribbon, 180-degree 3D flip, interactive 3D orbit,
-Wavefront .obj/.mtl export, and adjustable shell translucency), integrated volume fader
-and transport key bay, and the native Rust + GPU (wgpu) rewrite — developed by
-Ismael Aguilera (iams83) under the Apache License, Version 2.0.
+Subsequent major enhancements — including the GPU 3D cassette engine (5 beveled & translucent
+shell styles, internal guide rollers, exact tangent tape ribbon, 22 cassette designs with 3x
+Hi-DPI mipmapped labels, 180-degree 3D flip, interactive 3D orbit, Wavefront .obj/.mtl export,
+adjustable shell translucency, and Randomize), integrated deck controls, non-destructive
+real-tape overwrite splicing (clipStartSeconds), write-protect tab with reject buzzer, folder
+import, live shelf filter, alphabetical sort & side list panel, native Rust + wgpu rewrite,
+and standalone static-CRT Windows portable packaging — developed by Ismael Aguilera (iams83)
+under the Apache License, Version 2.0.
 
-Third-party Rust crates managed via Cargo (eframe/egui, wgpu, symphonia, cpal, lofty,
-ebur128, tiny-skia, cosmic-text, earcutr, souvlaki, serde, rfd, and their dependencies)
-remain under their respective licences.
+Third-party Rust crates managed via Cargo (eframe/egui, wgpu, symphonia, cpal, ringbuf, lofty,
+ebur128, tiny-skia, cosmic-text, earcutr, souvlaki, serde, rfd, winresource, and their
+dependencies) remain under their respective licences.
