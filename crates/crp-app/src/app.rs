@@ -1439,8 +1439,18 @@ impl eframe::App for CassetteRetroApp {
                             }
                         });
 
-                        if let Some(CaseOverlayAction::Close) = case_action {
-                            self.case_shown = false;
+                        if let Some(act) = case_action {
+                            match act {
+                                CaseOverlayAction::Close => self.case_shown = false,
+                                CaseOverlayAction::JumpToTrack { side, track_index } => {
+                                    if let Some(c) = self.library.cassettes.get_mut(c_idx) {
+                                        c.current_side = side;
+                                        let frame_pos = c.side(side).track_start_frame(track_index);
+                                        c.set_current_frame(frame_pos);
+                                    }
+                                    self.start_playback();
+                                }
+                            }
                         }
                     }
 

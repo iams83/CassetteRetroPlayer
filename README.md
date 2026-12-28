@@ -35,7 +35,7 @@
   <tr>
     <td colspan="2" align="center">
       <img src="docs/screenshots/case-inlay.png" alt="Cassette Case J-Card Inlay" width="78%" />
-      <p align="center"><b>Jewel-Case Inlay (<code>I</code>)</b> — Classic folded J-card tracklist for Side A & Side B displayed right beside the live 3D cassette.</p>
+      <p align="center"><b>Jewel-Case Inlay (<code>I</code>)</b> — Classic folded J-card tracklist for Side A & Side B displayed right beside the live 3D cassette with instant track jump.</p>
     </td>
   </tr>
 </table>
