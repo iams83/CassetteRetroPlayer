@@ -1270,6 +1270,13 @@ impl eframe::App for CassetteRetroApp {
                                             self.handle_dropped_paths(folders, None);
                                         }
                                     }
+                                    LibraryUiAction::SortAlphabetically => {
+                                        self.library.sort_alphabetically();
+                                        if let Some(g) = self.gpu.as_mut() {
+                                            g.invalidate_all(render_state);
+                                        }
+                                        self.save_library();
+                                    }
                                     LibraryUiAction::FindMissingFiles => self.run_missing_files_relocator(),
                                     LibraryUiAction::ChangeColumns(delta) => {
                                         let next = (self.settings.library_columns as i32 + delta)

@@ -114,4 +114,47 @@ impl CassetteLibrary {
         };
         Some(removed)
     }
+
+    /// Returns `true` if `cassettes` are already in case- and accent-insensitive alphabetical order.
+    pub fn cassettes_are_sorted(cassettes: &[Cassette]) -> bool {
+        if cassettes.len() <= 1 {
+            return true;
+        }
+        let mut prev = crate::search::fold_text(cassettes[0].display_name());
+        for c in &cassettes[1..] {
+            let cur = crate::search::fold_text(c.display_name());
+            if cur < prev {
+                return false;
+            }
+            prev = cur;
+        }
+        true
+    }
+
+    pub fn is_sorted_alphabetically(&self) -> bool {
+        Self::cassettes_are_sorted(&self.cassettes)
+    }
+
+    /// Stably sorts all cassettes alphabetically by display name (case- and accent-insensitive),
+    /// preserving `current_index` so it continues pointing to the same cassette.
+    pub fn sort_alphabetically(&mut self) {
+        let mut indexed: Vec<(usize, String, Cassette)> = self
+            .cassettes
+            .drain(..)
+            .enumerate()
+            .map(|(i, c)| {
+                let key = crate::search::fold_text(c.display_name());
+                (i, key, c)
+            })
+            .collect();
+        indexed.sort_by(|a, b| a.1.cmp(&b.1));
+        let prev_cur = self.current_index;
+        self.current_index = None;
+        for (new_idx, (old_idx, _, c)) in indexed.into_iter().enumerate() {
+            if prev_cur == Some(old_idx) {
+                self.current_index = Some(new_idx);
+            }
+            self.cassettes.push(c);
+        }
+    }
 }

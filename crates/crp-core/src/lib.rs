@@ -131,6 +131,30 @@ mod tests {
     }
 
     #[test]
+    fn library_sort_alphabetically_preserves_current_and_detects_order() {
+        let mut lib = CassetteLibrary::default();
+        let mut c_z = Cassette::from_sides(vec![], vec![], CassetteDesignModel::default());
+        c_z.side_a.header_line = "Zebra Mix".to_string();
+        let mut c_a = Cassette::from_sides(vec![], vec![], CassetteDesignModel::default());
+        c_a.side_a.header_line = "Ángel Rock".to_string();
+        let mut c_m = Cassette::from_sides(vec![], vec![], CassetteDesignModel::default());
+        c_m.side_a.header_line = "Midnight Tape".to_string();
+
+        lib.add(c_z);
+        lib.add(c_a);
+        lib.add(c_m);
+        lib.current_index = Some(2); // Midnight Tape
+
+        assert!(!lib.is_sorted_alphabetically());
+        lib.sort_alphabetically();
+        assert!(lib.is_sorted_alphabetically());
+        assert_eq!(lib.cassettes[0].display_name(), "Ángel Rock");
+        assert_eq!(lib.cassettes[1].display_name(), "Midnight Tape");
+        assert_eq!(lib.cassettes[2].display_name(), "Zebra Mix");
+        assert_eq!(lib.current_index, Some(1));
+    }
+
+    #[test]
     fn real_user_library_parses_if_present() {
         let user_lib = LibraryStorage::default_path();
         if user_lib.is_file() {

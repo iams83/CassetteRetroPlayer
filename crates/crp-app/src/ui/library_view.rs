@@ -1,6 +1,6 @@
 use crate::ui::gpu_bridge::GpuCassetteBridge;
 use crp_core::i18n::{Language, tr};
-use crp_core::model::Cassette;
+use crp_core::model::{Cassette, CassetteLibrary};
 use crp_core::search::cassette_matches_query;
 use egui::{
     Align2, Color32, CornerRadius, FontId, Frame, Margin, Pos2, Rect, RichText, ScrollArea, Sense,
@@ -15,6 +15,7 @@ pub enum LibraryUiAction {
     DeleteCassette(usize),
     OpenAddFilesDialog,
     OpenAddFolderDialog,
+    SortAlphabetically,
     FindMissingFiles,
     ChangeColumns(i32),
 }
@@ -89,6 +90,14 @@ pub fn show_library_view(
                 ui.separator();
                 if ui.button(format!("+ {}", tr(lang, "Add folder..."))).clicked() {
                     actions.push(LibraryUiAction::OpenAddFolderDialog);
+                }
+                if !CassetteLibrary::cassettes_are_sorted(cassettes)
+                    && ui
+                        .button(tr(lang, "Sort"))
+                        .on_hover_text(tr(lang, "Sort cassettes alphabetically"))
+                        .clicked()
+                {
+                    actions.push(LibraryUiAction::SortAlphabetically);
                 }
                 let miss_lbl = if missing_count > 0 {
                     format!("{} ({missing_count})", tr(lang, "Find missing files..."))
