@@ -9,7 +9,7 @@ const REF_W: f32 = 1034.0;
 const REF_H: f32 = 196.0;
 const ZERO_VU_DB: f64 = -11.0;
 const NEEDLE_SECONDS: f64 = 0.075;
-const REC_HOLD_SECONDS: f32 = 3.0;
+const REC_HOLD_SECONDS: f32 = 1.0;
 
 #[derive(Debug, Clone)]
 pub enum DeckUiAction {
@@ -555,7 +555,7 @@ pub fn show_deck_panel(
         (TransportIcon::Play, "PLAY", status == TransportStatus::Play || recording, Color32::from_rgb(83, 215, 105), DeckUiAction::Play, tr(lang, "Play cassette (Space)")),
         (TransportIcon::Ffwd, "FFWD", status == TransportStatus::Ffwd, Color32::from_rgb(255, 190, 50), DeckUiAction::Ffwd, tr(lang, "Fast forward tape (Right Arrow)")),
         (TransportIcon::Pause, "PAUSE", paused, Color32::from_rgb(255, 176, 0), DeckUiAction::Pause, tr(lang, "Pause / resume playback")),
-        (TransportIcon::Rec(rec_hold_progress), "REC", recording, Color32::from_rgb(245, 68, 72), DeckUiAction::ToggleRecord, tr(lang, "Hold REC for 3s and release to start recording (click to stop)")),
+        (TransportIcon::Rec(rec_hold_progress), "REC", recording, Color32::from_rgb(245, 68, 72), DeckUiAction::ToggleRecord, tr(lang, "Hold REC for 1s and release to start recording (click to stop)")),
         (TransportIcon::Flip, "FLIP", false, Color32::from_rgb(120, 195, 255), DeckUiAction::Reverse, tr(lang, "Flip cassette to the other side (3D)")),
     ];
 

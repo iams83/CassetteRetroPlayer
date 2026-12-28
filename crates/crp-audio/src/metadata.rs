@@ -116,6 +116,7 @@ pub fn probe_track_metadata(path: &Path) -> Option<TrackMetadata> {
         channels,
         track_length: duration_secs,
         total_frame_count,
+        clip_start_seconds: 0.0,
     })
 }
 

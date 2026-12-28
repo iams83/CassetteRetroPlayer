@@ -91,11 +91,15 @@ impl Cassette {
         cassette
     }
 
-    /// Pads both sides with blank magnetic tape so they share equal physical length
-    /// (respecting `tape_minutes` for blank cassettes as long as recordings fit).
+    /// Pads both sides with trailing blank magnetic tape so they share equal physical length
+    /// (preserving any leading/interior blank sections created by mid-tape recordings,
+    /// and respecting `tape_minutes` for blank cassettes as long as recordings fit).
     pub fn balance_blank_tape(&mut self) {
-        self.side_a.tracks.retain(|t| !t.is_blank());
-        self.side_b.tracks.retain(|t| !t.is_blank());
+        for side in [&mut self.side_a, &mut self.side_b] {
+            while side.tracks.last().is_some_and(Track::is_blank) {
+                side.tracks.pop();
+            }
+        }
 
         let dur_a = self.side_a.duration_seconds();
         let dur_b = self.side_b.duration_seconds();
@@ -117,6 +121,106 @@ impl Cassette {
         let max_b = self.side_b.total_frame_count();
         self.side_a.current_frame = self.side_a.current_frame.min(max_a);
         self.side_b.current_frame = self.side_b.current_frame.min(max_b);
+    }
+
+    /// Simulates real magnetic tape recording: overwrites `[start_seconds, start_seconds + rec_dur]`
+    /// on `side_id` non-destructively by splitting/truncating any overlapping track descriptors
+    /// (`clip_start_seconds` + `track_length`) while leaving all original audio files on disk untouched.
+    /// Positions the tape head right at the end of the newly recorded segment.
+    pub fn overwrite_recording_at(
+        &mut self,
+        side_id: Side,
+        start_seconds: f64,
+        recording: TrackMetadata,
+    ) {
+        const EPS: f64 = 0.03;
+        let start_sec = start_seconds.max(0.0);
+        let rec_dur = recording.track_length.max(BLANK_FRAME_SECONDS);
+        let end_sec = start_sec + rec_dur;
+
+        let old_tracks = std::mem::take(&mut self.side_mut(side_id).tracks);
+        let mut raw_tracks: Vec<Track> = Vec::with_capacity(old_tracks.len() + 2);
+        let mut inserted = false;
+        let mut cursor = 0.0;
+
+        let slice_track = |track: &Track, offset: f64, dur: f64| -> Option<Track> {
+            if dur <= EPS {
+                return None;
+            }
+            match track {
+                Track::Audio(meta) => Some(Track::Audio(meta.slice(offset, dur))),
+                Track::Blank { .. } => {
+                    let frames = (dur / BLANK_FRAME_SECONDS).round() as u32;
+                    (frames > 0).then_some(Track::Blank {
+                        total_frame_count: frames,
+                    })
+                }
+            }
+        };
+
+        for track in &old_tracks {
+            let dur = track.duration_seconds();
+            let t_start = cursor;
+            let t_end = cursor + dur;
+            cursor = t_end;
+
+            if t_end <= start_sec + EPS {
+                // Entirely before recording window
+                raw_tracks.push(track.clone());
+            } else if t_start >= end_sec - EPS {
+                // Entirely after recording window
+                if !inserted {
+                    raw_tracks.push(Track::Audio(recording.clone()));
+                    inserted = true;
+                }
+                raw_tracks.push(track.clone());
+            } else {
+                // Overlaps [start_sec, end_sec]
+                if t_start < start_sec - EPS {
+                    if let Some(left) = slice_track(track, 0.0, start_sec - t_start) {
+                        raw_tracks.push(left);
+                    }
+                }
+                if !inserted {
+                    raw_tracks.push(Track::Audio(recording.clone()));
+                    inserted = true;
+                }
+                if t_end > end_sec + EPS {
+                    if let Some(right) = slice_track(track, end_sec - t_start, t_end - end_sec) {
+                        raw_tracks.push(right);
+                    }
+                }
+            }
+        }
+
+        if !inserted {
+            if start_sec > cursor + EPS {
+                let gap_frames = ((start_sec - cursor) / BLANK_FRAME_SECONDS).round() as u32;
+                if gap_frames > 0 {
+                    raw_tracks.push(Track::Blank {
+                        total_frame_count: gap_frames,
+                    });
+                }
+            }
+            raw_tracks.push(Track::Audio(recording));
+        }
+
+        // Coalesce any adjacent Blank tracks cleanly
+        let mut merged: Vec<Track> = Vec::with_capacity(raw_tracks.len());
+        for t in raw_tracks {
+            if let (Some(Track::Blank { total_frame_count: prev }), Track::Blank { total_frame_count: next }) =
+                (merged.last_mut(), &t)
+            {
+                *prev = prev.saturating_add(*next);
+            } else {
+                merged.push(t);
+            }
+        }
+
+        self.side_mut(side_id).tracks = merged;
+        self.balance_blank_tape();
+        let end_frame = self.side(side_id).frame_at_seconds(end_sec);
+        self.side_mut(side_id).set_current_frame(end_frame);
     }
 
     pub fn side(&self, side: Side) -> &CassetteSide {

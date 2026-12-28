@@ -26,6 +26,7 @@ mod tests {
             channels: "Stereo".to_string(),
             track_length: secs,
             total_frame_count: frames,
+            clip_start_seconds: 0.0,
         }
     }
 
@@ -177,6 +178,77 @@ mod tests {
         assert_eq!(loaded.tape_minutes, 90);
         assert_eq!(loaded.tape_length_minutes(), 90);
         assert!((loaded.side_a.duration_seconds() - 2700.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn overwrite_recording_splits_tracks_non_destructively_and_roundtrips_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".cassettelibrary.json");
+
+        // 1. Overwrite right in the middle of Track 1 (0..180s) with a 30s recording at 60..90s
+        let mut c = Cassette::from_sides(
+            vec![
+                sample_track("SongOne", 180.0),
+                sample_track("SongTwo", 120.0),
+            ],
+            vec![sample_track("SideBSong", 300.0)],
+            CassetteDesignModel::default(),
+        );
+        c.overwrite_recording_at(Side::A, 60.0, sample_track("RecTake", 30.0));
+
+        assert_eq!(c.side_a.audio_track_count(), 4);
+        let a: Vec<&TrackMetadata> = c.side_a.audio_tracks().collect();
+        assert_eq!(a[0].title, "SongOne");
+        assert!((a[0].clip_start_seconds - 0.0).abs() < 0.05);
+        assert!((a[0].track_length - 60.0).abs() < 0.1);
+
+        assert_eq!(a[1].title, "RecTake");
+        assert!((a[1].clip_start_seconds - 0.0).abs() < 0.05);
+        assert!((a[1].track_length - 30.0).abs() < 0.1);
+
+        assert_eq!(a[2].title, "SongOne");
+        assert!((a[2].clip_start_seconds - 90.0).abs() < 0.1);
+        assert!((a[2].track_length - 90.0).abs() < 0.1);
+
+        assert_eq!(a[3].title, "SongTwo");
+        assert!((c.side_a.position_seconds() - 90.0).abs() < 0.1);
+
+        // 2. Overwrite spanning from middle of SongOne's tail across into middle of SongTwo (150..210s)
+        c.overwrite_recording_at(Side::A, 150.0, sample_track("SecondTake", 60.0));
+        let a2: Vec<&TrackMetadata> = c.side_a.audio_tracks().collect();
+        // Expect: SongOne(0..60), RecTake(0..30), SongOne(90..150, len 60), SecondTake(0..60), SongTwo(clipStart 30, len 90)
+        assert_eq!(a2.len(), 5);
+        assert_eq!(a2[2].title, "SongOne");
+        assert!((a2[2].clip_start_seconds - 90.0).abs() < 0.1);
+        assert!((a2[2].track_length - 60.0).abs() < 0.1);
+        assert_eq!(a2[3].title, "SecondTake");
+        assert_eq!(a2[4].title, "SongTwo");
+        assert!((a2[4].clip_start_seconds - 30.0).abs() < 0.1);
+        assert!((a2[4].track_length - 90.0).abs() < 0.1);
+
+        // 3. Mid-blank overwrite on a C90 blank cassette at 120s -> preserves leading blank + JSON roundtrips
+        let mut blank = Cassette::create_blank(90, CassetteDesignModel::default());
+        blank.overwrite_recording_at(Side::A, 120.0, sample_track("VoiceMemo", 30.0));
+        assert!(blank.side_a.tracks[0].is_blank());
+        assert!((blank.side_a.tracks[0].duration_seconds() - 120.0).abs() < 0.1);
+        assert_eq!(blank.side_a.tracks[1].metadata().unwrap().title, "VoiceMemo");
+
+        let mut lib = CassetteLibrary::default();
+        lib.add(c);
+        lib.add(blank);
+        let mut store = LibraryStorage::new(path.clone());
+        store.save(&lib).unwrap();
+
+        let mut store2 = LibraryStorage::new(path);
+        let loaded = store2.load(|_| None);
+        assert!(!loaded.incomplete);
+        let lc0_tracks: Vec<&TrackMetadata> = loaded.library.cassettes[0].side_a.audio_tracks().collect();
+        assert_eq!(lc0_tracks.len(), 5);
+        assert!((lc0_tracks[4].clip_start_seconds - 30.0).abs() < 0.1);
+        let lc1 = &loaded.library.cassettes[1];
+        assert!(lc1.side_a.tracks[0].is_blank());
+        assert!((lc1.side_a.tracks[0].duration_seconds() - 120.0).abs() < 0.1);
+        assert_eq!(lc1.side_a.tracks[1].metadata().unwrap().title, "VoiceMemo");
     }
 
     #[test]

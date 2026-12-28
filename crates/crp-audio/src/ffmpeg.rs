@@ -176,6 +176,7 @@ pub fn probe_with_ffprobe(path: &Path) -> Option<TrackMetadata> {
         channels,
         track_length: duration,
         total_frame_count,
+        clip_start_seconds: 0.0,
     })
 }
 

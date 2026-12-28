@@ -75,6 +75,7 @@ pub struct CassetteRetroApp {
     audio: AudioEngine,
     loudness: LoudnessManager,
     recorder: AudioRecorder,
+    rec_start_seconds: Option<f64>,
     record_folder: Option<PathBuf>,
     media_keys: MediaKeysBridge,
 
@@ -169,6 +170,7 @@ impl CassetteRetroApp {
             audio,
             loudness,
             recorder: AudioRecorder::new(opts.record_max_minutes),
+            rec_start_seconds: None,
             record_folder: opts.record_folder,
             media_keys,
             gpu,
@@ -276,6 +278,8 @@ impl CassetteRetroApp {
                     let start_frame = side.track_start_frame(idx);
                     let frame_secs = meta.frame_seconds();
                     let start_secs = local_frame as f64 * frame_secs;
+                    let clip_start_secs = meta.clip_start_seconds;
+                    let clip_dur_secs = meta.track_length;
                     let gain = self.loudness.gain_or_queue(&meta.file, self.settings.levelling);
                     let path = meta.file.clone();
                     let title = meta.display_title();
@@ -285,6 +289,8 @@ impl CassetteRetroApp {
 
                     self.audio.send(AudioCommand::PlayTrack {
                         path,
+                        clip_start_seconds: clip_start_secs,
+                        clip_duration_seconds: clip_dur_secs,
                         start_seconds: start_secs,
                         side_track_start_frame: start_frame,
                         frame_seconds: frame_secs,
@@ -417,16 +423,21 @@ impl CassetteRetroApp {
             self.finish_recording();
             return;
         }
-        if self.library.current().is_none() {
+        let Some(start_secs) = self
+            .library
+            .current()
+            .map(|c| c.current_side_ref().position_seconds())
+        else {
             self.show_banner("Load a cassette into the deck before recording.");
             return;
-        }
+        };
         self.stop_transport(false);
         match self
             .recorder
             .start(self.settings.record_source, self.record_folder.clone())
         {
             Ok(path) => {
+                self.rec_start_seconds = Some(start_secs);
                 let src = match self.settings.record_source {
                     crp_core::model::RecordSource::System => "System audio",
                     crp_core::model::RecordSource::Microphone => "Microphone",
@@ -435,6 +446,7 @@ impl CassetteRetroApp {
                 self.show_banner(format!("Recording ({src}) to {}", path.display()));
             }
             Err(err) => {
+                self.rec_start_seconds = None;
                 self.show_banner(format!("Recording failed: {err}"));
             }
         }
@@ -442,30 +454,39 @@ impl CassetteRetroApp {
 
     fn finish_recording(&mut self) {
         let Some(path) = self.recorder.stop() else {
+            self.rec_start_seconds = None;
             return;
         };
         let Some(c_idx) = self.library.current_index else {
+            self.rec_start_seconds = None;
             return;
         };
-        let meta = probe_track_metadata(&path).unwrap_or_else(|| TrackMetadata::fallback_from_path(path.clone()));
+        let start_secs = self.rec_start_seconds.take().unwrap_or_else(|| {
+            self.library
+                .cassettes
+                .get(c_idx)
+                .map(|c| c.current_side_ref().position_seconds())
+                .unwrap_or(0.0)
+        });
+        let meta = probe_track_metadata(&path)
+            .unwrap_or_else(|| TrackMetadata::fallback_from_path(path.clone()));
         let title = meta.display_title();
         if let Some(cassette) = self.library.cassettes.get_mut(c_idx) {
             let side_id = cassette.current_side;
+            // Overwrite non-destructively right at `start_secs` on the tape timeline!
+            cassette.overwrite_recording_at(side_id, start_secs, meta);
             let side = cassette.side_mut(side_id);
-            side.tracks.retain(|t| !t.is_blank());
-            side.tracks.push(Track::Audio(meta));
             if side.body_text.trim().is_empty() {
                 side.body_text = title;
-            } else {
+            } else if !side.body_text.contains(&title) {
                 side.body_text = format!("{} - {}", side.body_text.trim(), title);
             }
-            cassette.balance_blank_tape();
             if let Some(gpu) = self.gpu.as_mut() {
                 gpu.invalidate_cassette(c_idx);
             }
         }
         self.save_library();
-        self.show_banner(format!("Saved recording: {}", path.display()));
+        self.show_banner(format!("Recorded onto tape: {}", path.display()));
     }
 
     fn next_distinct_design(&self) -> CassetteDesignModel {
@@ -931,9 +952,16 @@ impl CassetteRetroApp {
             needs_repaint = true;
         }
 
-        // 3. Recording watchdog
-        if self.recorder.check_max_duration_exceeded() {
-            self.finish_recording();
+        // 3. Recording watchdog & live tape head advancement while recording
+        if self.recorder.is_recording() {
+            if let (Some(start_secs), Some(c)) = (self.rec_start_seconds, self.library.current_mut()) {
+                let live_secs = start_secs + self.recorder.elapsed_seconds();
+                let target_frame = c.current_side_ref().frame_at_seconds(live_secs);
+                c.set_current_frame(target_frame);
+            }
+            if self.recorder.check_max_duration_exceeded() {
+                self.finish_recording();
+            }
             needs_repaint = true;
         }
 

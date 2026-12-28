@@ -18,6 +18,11 @@ use std::time::{Duration, Instant};
 pub enum AudioCommand {
     PlayTrack {
         path: PathBuf,
+        /// Start offset of this clip inside `path` (`0.0` for normal un-spliced tracks).
+        clip_start_seconds: f64,
+        /// Maximum playable length of this clip on the tape (in seconds).
+        clip_duration_seconds: f64,
+        /// Playback start offset relative to `clip_start_seconds` (in seconds).
         start_seconds: f64,
         side_track_start_frame: u32,
         frame_seconds: f64,
@@ -449,6 +454,8 @@ fn open_output_stream(
 enum ActiveSource {
     File {
         decoder: StreamDecoder,
+        clip_start_seconds: f64,
+        max_file_seconds: f64,
         side_track_start_frame: u32,
         frame_seconds: f64,
     },
@@ -498,6 +505,8 @@ fn decoder_thread(
                 }
                 AudioCommand::PlayTrack {
                     path,
+                    clip_start_seconds,
+                    clip_duration_seconds,
                     start_seconds,
                     side_track_start_frame,
                     frame_seconds,
@@ -511,10 +520,18 @@ fn decoder_thread(
                         .loudness_gain
                         .store(loudness_gain.clamp(0.1, 4.0).to_bits(), Ordering::Relaxed);
                     params.flush_ring.store(true, Ordering::Release);
-                    match StreamDecoder::open(&path, start_seconds, target_rate) {
+                    let file_start = (clip_start_seconds + start_seconds).max(0.0);
+                    let max_file_seconds = if clip_duration_seconds > 0.0 {
+                        clip_start_seconds + clip_duration_seconds
+                    } else {
+                        f64::INFINITY
+                    };
+                    match StreamDecoder::open(&path, file_start, target_rate) {
                         Ok(dec) => {
                             source = Some(ActiveSource::File {
                                 decoder: dec,
+                                clip_start_seconds: clip_start_seconds.max(0.0),
+                                max_file_seconds,
                                 side_track_start_frame,
                                 frame_seconds: frame_seconds.max(0.001),
                             });
@@ -588,22 +605,43 @@ fn decoder_thread(
             let more = match active {
                 ActiveSource::File {
                     decoder,
+                    clip_start_seconds,
+                    max_file_seconds,
                     side_track_start_frame,
                     frame_seconds,
                 } => {
+                    let prev_pos = decoder.position_seconds();
                     let res = decoder.next_stereo_chunk(&mut pending_samples);
+                    let cur_pos = decoder.position_seconds();
+
+                    let mut reached_clip_end = false;
+                    if cur_pos >= *max_file_seconds {
+                        reached_clip_end = true;
+                        let overshoot_secs = (cur_pos - *max_file_seconds).max(0.0);
+                        let overshoot_frames =
+                            (overshoot_secs * target_rate.max(1) as f64).round() as usize;
+                        let trim_samples = (overshoot_frames * 2).min(pending_samples.len());
+                        let keep = pending_samples.len().saturating_sub(trim_samples) & !1;
+                        pending_samples.truncate(keep);
+                    } else if prev_pos >= *max_file_seconds {
+                        reached_clip_end = true;
+                        pending_samples.clear();
+                    }
+
                     if last_report.elapsed() >= Duration::from_millis(35) {
                         let buffered_secs =
                             (prod.occupied_len() as f64) / (2.0 * target_rate.max(1) as f64);
-                        let pos_secs = (decoder.position_seconds() - buffered_secs).max(0.0);
-                        let local_frame = (pos_secs / *frame_seconds).floor() as u32;
+                        let local_secs =
+                            (cur_pos.min(*max_file_seconds) - *clip_start_seconds - buffered_secs)
+                                .max(0.0);
+                        let local_frame = (local_secs / *frame_seconds).floor() as u32;
                         let _ = event_tx.send(AudioEvent::Progress {
                             side_frame: side_track_start_frame.saturating_add(local_frame),
                         });
                         last_report = Instant::now();
                     }
                     match res {
-                        Ok(has_more) => has_more,
+                        Ok(has_more) => has_more && !reached_clip_end,
                         Err(err) => {
                             let _ = event_tx.send(AudioEvent::Error(err));
                             false

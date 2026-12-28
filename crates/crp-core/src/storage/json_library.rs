@@ -1,5 +1,6 @@
 use crate::model::{
-    Cassette, CassetteDesign, CassetteDesignModel, CassetteLibrary, RgbColor, Side, TrackMetadata,
+    Cassette, CassetteDesign, CassetteDesignModel, CassetteLibrary, RgbColor, Side, Track,
+    TrackMetadata,
 };
 use chrono::Local;
 use serde::{Deserialize, Serialize};
@@ -204,6 +205,23 @@ impl LibraryStorage {
             .iter()
             .map(|col| col.to_hex_string())
             .collect();
+        let serialize_side_tracks = |tracks: &[Track]| -> Vec<JsonTrackEntry> {
+            // Trim trailing blank filler (recomputed automatically by `balance_blank_tape`),
+            // while preserving any interior/leading blank gaps from mid-tape recordings.
+            let mut end = tracks.len();
+            while end > 0 && tracks[end - 1].is_blank() {
+                end -= 1;
+            }
+            tracks[..end]
+                .iter()
+                .map(|t| match t {
+                    Track::Audio(m) => JsonTrackEntry::Cached(m.clone()),
+                    Track::Blank { total_frame_count } => JsonTrackEntry::Blank {
+                        blank_frames: *total_frame_count,
+                    },
+                })
+                .collect()
+        };
         JsonCassette {
             design: JsonDesign {
                 design_type: c.design.design.java_name().to_string(),
@@ -223,22 +241,12 @@ impl LibraryStorage {
             side_a: JsonSide {
                 header_line: c.side_a.header_line.clone(),
                 body_text: c.side_a.body_text.clone(),
-                tracks: c
-                    .side_a
-                    .audio_tracks()
-                    .cloned()
-                    .map(JsonTrackEntry::Cached)
-                    .collect(),
+                tracks: serialize_side_tracks(&c.side_a.tracks),
             },
             side_b: JsonSide {
                 header_line: c.side_b.header_line.clone(),
                 body_text: c.side_b.body_text.clone(),
-                tracks: c
-                    .side_b
-                    .audio_tracks()
-                    .cloned()
-                    .map(JsonTrackEntry::Cached)
-                    .collect(),
+                tracks: serialize_side_tracks(&c.side_b.tracks),
             },
         }
     }
@@ -250,14 +258,19 @@ impl LibraryStorage {
     where
         F: FnMut(&Path) -> Option<TrackMetadata>,
     {
-        let convert_tracks = |entries: Vec<JsonTrackEntry>, probe: &mut F| -> Vec<TrackMetadata> {
+        let convert_tracks = |entries: Vec<JsonTrackEntry>, probe: &mut F| -> Vec<Track> {
             entries
                 .into_iter()
                 .map(|entry| match entry {
-                    JsonTrackEntry::Cached(meta) => meta,
+                    JsonTrackEntry::Cached(meta) => Track::Audio(meta),
+                    JsonTrackEntry::Blank { blank_frames } => Track::Blank {
+                        total_frame_count: blank_frames,
+                    },
                     JsonTrackEntry::LegacyPath(p) => {
                         let path = PathBuf::from(p);
-                        probe(&path).unwrap_or_else(|| TrackMetadata::fallback_from_path(path))
+                        Track::Audio(
+                            probe(&path).unwrap_or_else(|| TrackMetadata::fallback_from_path(path)),
+                        )
                     }
                 })
                 .collect()
@@ -288,11 +301,13 @@ impl LibraryStorage {
             body_text_font_family: jc.design.body_text_font_family,
         };
 
-        let mut cassette = Cassette::from_sides(tracks_a, tracks_b, design);
+        let mut cassette = Cassette::from_sides(Vec::new(), Vec::new(), design);
+        cassette.side_a.tracks = tracks_a;
+        cassette.side_b.tracks = tracks_b;
         if let Some(mins) = jc.tape_minutes.filter(|&m| m > 0) {
             cassette.tape_minutes = mins;
-            cassette.balance_blank_tape();
         }
+        cassette.balance_blank_tape();
         cassette.side_a.header_line = jc.side_a.header_line;
         cassette.side_a.body_text = jc.side_a.body_text;
         cassette.side_b.header_line = jc.side_b.header_line;
@@ -375,5 +390,9 @@ struct JsonSide {
 #[serde(untagged)]
 enum JsonTrackEntry {
     Cached(TrackMetadata),
+    Blank {
+        #[serde(rename = "blankFrames")]
+        blank_frames: u32,
+    },
     LegacyPath(String),
 }

@@ -32,7 +32,12 @@ pub fn is_playlist_file(path: &Path) -> bool {
     PLAYLIST_EXTENSIONS.contains(&ext.as_str())
 }
 
-/// Cached track metadata matching Java's `MP3FilePlayerWrapper.MP3CachedData` JSON schema.
+fn is_zero_f64(v: &f64) -> bool {
+    v.abs() < 1e-6
+}
+
+/// Cached track metadata matching Java's `MP3FilePlayerWrapper.MP3CachedData` JSON schema,
+/// with optional non-destructive `clipStartSeconds` for virtual tape overdubs/splices.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackMetadata {
@@ -51,6 +56,9 @@ pub struct TrackMetadata {
     pub channels: String,
     pub track_length: f64,
     pub total_frame_count: u32,
+    /// Start offset inside `file` in seconds (`0.0` = from beginning; omitted in JSON when zero).
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub clip_start_seconds: f64,
 }
 
 impl TrackMetadata {
@@ -78,6 +86,19 @@ impl TrackMetadata {
         !self.file.is_file()
     }
 
+    /// Returns a non-destructive sub-clip of this track starting `offset_seconds` into it
+    /// with duration `duration_seconds` (never touches the underlying file on disk).
+    pub fn slice(&self, offset_seconds: f64, duration_seconds: f64) -> Self {
+        let dur = duration_seconds.max(BLANK_FRAME_SECONDS);
+        let fsec = self.frame_seconds();
+        let frames = (dur / fsec).round().max(1.0) as u32;
+        let mut out = self.clone();
+        out.clip_start_seconds = (self.clip_start_seconds + offset_seconds.max(0.0)).max(0.0);
+        out.track_length = dur;
+        out.total_frame_count = frames;
+        out
+    }
+
     /// Fallback metadata when only a path is known (e.g. legacy v0.1.2 JSON without file probing).
     pub fn fallback_from_path(path: PathBuf) -> Self {
         let title = path
@@ -97,6 +118,7 @@ impl TrackMetadata {
             channels: "Stereo".to_string(),
             track_length: default_length,
             total_frame_count: frames,
+            clip_start_seconds: 0.0,
         }
     }
 }
