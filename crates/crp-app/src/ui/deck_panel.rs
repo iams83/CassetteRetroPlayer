@@ -2,7 +2,7 @@ use crp_audio::LevelMeter;
 use crp_core::i18n::{Language, tr};
 use crp_core::model::{Cassette, DeckSettings, Side, Track, TransportStatus};
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
-use std::f32::consts::PI;
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::time::Instant;
 
 const REF_W: f32 = 1034.0;
@@ -129,6 +129,7 @@ pub fn show_deck_panel(
     status: TransportStatus,
     paused: bool,
     recording: bool,
+    rec_arm_progress: Option<f32>,
     case_shown: bool,
     settings: &DeckSettings,
     loudness_pending: usize,
@@ -318,7 +319,15 @@ pub fn show_deck_panel(
     p.rect_filled(disp_rect, CornerRadius::same(4), Color32::from_rgb(12, 15, 18));
     p.rect_stroke(disp_rect, CornerRadius::same(4), Stroke::new(1.0_f32, Color32::from_rgb(66, 72, 80)), StrokeKind::Inside);
 
-    let (line1, line2, badge, track_num_badge) = if recording {
+    let (line1, line2, badge, track_num_badge) = if let Some(arm_p) = rec_arm_progress {
+        let secs_left = ((1.0 - arm_p.clamp(0.0, 1.0)) * 3.0).ceil().max(1.0) as u32;
+        (
+            format!("STARTING RECORDING IN {secs_left}s..."),
+            "Press REC or STOP to cancel".to_string(),
+            "ARM".to_string(),
+            String::new(),
+        )
+    } else if recording {
         (
             "RECORDING IN PROGRESS".to_string(),
             "Press REC or STOP to finish take".to_string(),
@@ -373,7 +382,7 @@ pub fn show_deck_panel(
         Pos2::new(disp_rect.left() + 8.0 * scale, disp_rect.top() + 8.0 * scale),
         Vec2::new(56.0 * scale, 18.0 * scale),
     );
-    let badge_col = if recording {
+    let badge_col = if recording || rec_arm_progress.is_some() {
         Color32::from_rgb(229, 72, 77)
     } else if status == TransportStatus::Play && !paused {
         Color32::from_rgb(83, 215, 105)
@@ -406,7 +415,11 @@ pub fn show_deck_panel(
         Align2::LEFT_CENTER,
         truncate_display(&line1, 36),
         FontId::proportional(13.5 * scale),
-        if recording { Color32::from_rgb(255, 110, 110) } else { Color32::from_rgb(255, 198, 92) },
+        if recording || rec_arm_progress.is_some() {
+            Color32::from_rgb(255, 110, 110)
+        } else {
+            Color32::from_rgb(255, 198, 92)
+        },
     );
     disp_clip.text(
         Pos2::new(text_x, disp_rect.top() + 39.0 * scale),
@@ -513,14 +526,15 @@ pub fn show_deck_panel(
     }
 
     // ── 5. Lower Mechanical Transport Key Bay (Pure Vector Icons) ───────────────
+    let rec_engaged = recording || rec_arm_progress.is_some();
     let keys: &[(TransportIcon, &str, bool, Color32, DeckUiAction, &str)] = &[
         (TransportIcon::Eject, "EJECT", false, Color32::from_rgb(220, 224, 232), DeckUiAction::Eject, tr(lang, "Eject cassette and return to shelf (Esc)")),
         (TransportIcon::Stop, "STOP", false, Color32::from_rgb(235, 145, 75), DeckUiAction::Stop, tr(lang, "Stop tape")),
         (TransportIcon::Rwnd, "RWND", status == TransportStatus::Rwnd, Color32::from_rgb(255, 190, 50), DeckUiAction::Rewind, tr(lang, "Rewind tape (Left Arrow)")),
-        (TransportIcon::Play, "PLAY", status == TransportStatus::Play, Color32::from_rgb(83, 215, 105), DeckUiAction::Play, tr(lang, "Play cassette (Space)")),
+        (TransportIcon::Play, "PLAY", status == TransportStatus::Play || rec_engaged, Color32::from_rgb(83, 215, 105), DeckUiAction::Play, tr(lang, "Play cassette (Space)")),
         (TransportIcon::Ffwd, "FFWD", status == TransportStatus::Ffwd, Color32::from_rgb(255, 190, 50), DeckUiAction::Ffwd, tr(lang, "Fast forward tape (Right Arrow)")),
         (TransportIcon::Pause, "PAUSE", paused, Color32::from_rgb(255, 176, 0), DeckUiAction::Pause, tr(lang, "Pause / resume playback")),
-        (TransportIcon::Rec, "REC", recording, Color32::from_rgb(245, 68, 72), DeckUiAction::ToggleRecord, tr(lang, "Start / stop audio recording onto this side (Key R)")),
+        (TransportIcon::Rec(rec_arm_progress), "REC", rec_engaged, Color32::from_rgb(245, 68, 72), DeckUiAction::ToggleRecord, tr(lang, "Start / stop audio recording onto this side (Key R)")),
         (TransportIcon::Flip, "FLIP", false, Color32::from_rgb(120, 195, 255), DeckUiAction::Reverse, tr(lang, "Flip cassette to the other side (3D)")),
     ];
 
@@ -753,7 +767,7 @@ enum TransportIcon {
     Play,
     Ffwd,
     Pause,
-    Rec,
+    Rec(Option<f32>),
     Flip,
 }
 
@@ -828,17 +842,43 @@ fn paint_transport_icon(p: &egui::Painter, center: Pos2, icon: TransportIcon, si
             p.rect_filled(left, CornerRadius::same(1), col);
             p.rect_filled(right, CornerRadius::same(1), col);
         }
-        TransportIcon::Rec => {
-            // Iconic solid crimson record dot
-            let red = if col == Color32::WHITE {
-                Color32::from_rgb(255, 76, 80)
+        TransportIcon::Rec(arm_progress) => {
+            if let Some(progress) = arm_progress {
+                // 3-second countdown red circle pie filling smoothly clockwise from 12 o'clock
+                let r = half * 0.98;
+                let track_bg = Color32::from_rgb(54, 24, 26);
+                let fill_red = Color32::from_rgb(255, 68, 72);
+                let ring_col = Color32::from_rgb(210, 68, 72);
+                p.circle_filled(center, r, track_bg);
+
+                let sweep = progress.clamp(0.0, 1.0) * TAU;
+                if sweep > 0.01 {
+                    let steps = ((sweep / TAU) * 32.0).ceil().max(1.0) as usize;
+                    for i in 0..steps {
+                        let a0 = -FRAC_PI_2 + sweep * (i as f32 / steps as f32);
+                        let a1 = -FRAC_PI_2 + sweep * ((i + 1) as f32 / steps as f32);
+                        let pt0 = Pos2::new(center.x + r * a0.cos(), center.y + r * a0.sin());
+                        let pt1 = Pos2::new(center.x + r * a1.cos(), center.y + r * a1.sin());
+                        p.add(egui::Shape::convex_polygon(
+                            vec![center, pt0, pt1],
+                            fill_red,
+                            Stroke::NONE,
+                        ));
+                    }
+                }
+                p.circle_stroke(center, r, Stroke::new((size * 0.11).max(1.1_f32), ring_col));
             } else {
-                Color32::from_rgb(229, 64, 68)
-            };
-            if col == Color32::WHITE {
-                p.circle_filled(center, half * 1.45, Color32::from_rgba_unmultiplied(255, 68, 72, 75));
+                // Iconic solid crimson record dot
+                let red = if col == Color32::WHITE {
+                    Color32::from_rgb(255, 76, 80)
+                } else {
+                    Color32::from_rgb(229, 64, 68)
+                };
+                if col == Color32::WHITE {
+                    p.circle_filled(center, half * 1.45, Color32::from_rgba_unmultiplied(255, 68, 72, 75));
+                }
+                p.circle_filled(center, half * 0.92, red);
             }
-            p.circle_filled(center, half * 0.92, red);
         }
         TransportIcon::Flip => {
             // Top right-pointing arrow + bottom left-pointing arrow
