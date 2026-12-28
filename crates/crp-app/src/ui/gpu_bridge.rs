@@ -114,8 +114,8 @@ impl GpuCassetteBridge {
         pitch_rad: f32,
         spool_angle_rad: f32,
     ) -> TextureId {
-        let w = width.clamp(128, 1920);
-        let h = height.clamp(80, 1200);
+        let max_dim = render_state.device.limits().max_texture_dimension_2d.min(2560);
+        let (w, h) = fit_render_dimensions(width, height, max_dim);
         ensure_slot(&mut self.player_slot, render_state, w, h);
         self.ensure_asset(render_state, index, cassette);
         let asset = &self.assets.get(&index).unwrap().gpu;
@@ -144,8 +144,8 @@ impl GpuCassetteBridge {
         yaw_rad: f32,
         pitch_rad: f32,
     ) -> TextureId {
-        let w = width.clamp(128, 1600);
-        let h = height.clamp(80, 1000);
+        let max_dim = render_state.device.limits().max_texture_dimension_2d.min(2560);
+        let (w, h) = fit_render_dimensions(width, height, max_dim);
         ensure_slot(&mut self.editor_slot, render_state, w, h);
         self.ensure_asset(render_state, index, cassette);
         let asset = &self.assets.get(&index).unwrap().gpu;
@@ -227,6 +227,18 @@ impl GpuCassetteBridge {
     pub fn cached_mesh(&self, index: usize) -> Option<&CassetteMesh> {
         self.assets.get(&index).map(|a| &a.mesh)
     }
+}
+
+/// Scales `(width, height)` uniformly if either dimension exceeds `max_dim`,
+/// preserving the exact viewport aspect ratio so maximized/HiDPI/ultrawide windows never stretch the 3D render.
+fn fit_render_dimensions(width: u32, height: u32, max_dim: u32) -> (u32, u32) {
+    let wf = width.max(64) as f32;
+    let hf = height.max(48) as f32;
+    let max_f = max_dim.max(256) as f32;
+    let scale = (max_f / wf).min(max_f / hf).min(1.0);
+    let w = (wf * scale).round().max(64.0) as u32;
+    let h = (hf * scale).round().max(48.0) as u32;
+    (w, h)
 }
 
 fn ensure_slot(

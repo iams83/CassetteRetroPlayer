@@ -145,7 +145,7 @@ pub fn show_library_view(
     let card_w = ((avail_w - spacing * (cols as f32 - 1.0)) / cols as f32).max(120.0);
     let card_pad = 8.0;
     let img_w = (card_w - card_pad * 2.0).max(80.0);
-    let img_h = img_w * (496.0 / 792.0);
+    let img_h = img_w * (280.0 / 440.0);
     let caption_h = 24.0;
     let card_h = card_pad + img_h + 4.0 + caption_h + card_pad * 0.5;
 
