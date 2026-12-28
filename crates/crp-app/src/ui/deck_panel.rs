@@ -9,6 +9,7 @@ const REF_W: f32 = 1034.0;
 const REF_H: f32 = 196.0;
 const ZERO_VU_DB: f64 = -11.0;
 const NEEDLE_SECONDS: f64 = 0.075;
+const REC_HOLD_SECONDS: f32 = 3.0;
 
 #[derive(Debug, Clone)]
 pub enum DeckUiAction {
@@ -41,6 +42,7 @@ pub struct DeckPanelState {
     last_tick: Instant,
     pub counter_zero: f64,
     pub counter_side: Option<(usize, Side)>,
+    rec_hold_started: Option<Instant>,
 }
 
 impl Default for DeckPanelState {
@@ -51,6 +53,7 @@ impl Default for DeckPanelState {
             last_tick: Instant::now(),
             counter_zero: 0.0,
             counter_side: None,
+            rec_hold_started: None,
         }
     }
 }
@@ -129,7 +132,6 @@ pub fn show_deck_panel(
     status: TransportStatus,
     paused: bool,
     recording: bool,
-    rec_arm_progress: Option<f32>,
     case_shown: bool,
     settings: &DeckSettings,
     loudness_pending: usize,
@@ -319,14 +321,34 @@ pub fn show_deck_panel(
     p.rect_filled(disp_rect, CornerRadius::same(4), Color32::from_rgb(12, 15, 18));
     p.rect_stroke(disp_rect, CornerRadius::same(4), Stroke::new(1.0_f32, Color32::from_rgb(66, 72, 80)), StrokeKind::Inside);
 
-    let (line1, line2, badge, track_num_badge) = if let Some(arm_p) = rec_arm_progress {
-        let secs_left = ((1.0 - arm_p.clamp(0.0, 1.0)) * 3.0).ceil().max(1.0) as u32;
-        (
-            format!("STARTING RECORDING IN {secs_left}s..."),
-            "Press REC or STOP to cancel".to_string(),
-            "ARM".to_string(),
-            String::new(),
-        )
+    if recording {
+        state.rec_hold_started = None;
+    }
+    let rec_hold_progress = if recording {
+        None
+    } else {
+        state
+            .rec_hold_started
+            .map(|t0| (t0.elapsed().as_secs_f32() / REC_HOLD_SECONDS).clamp(0.0, 1.0))
+    };
+
+    let (line1, line2, badge, track_num_badge) = if let Some(hold_p) = rec_hold_progress {
+        if hold_p >= 1.0 {
+            (
+                "READY — RELEASE REC".to_string(),
+                "Release mouse button to start recording".to_string(),
+                "RDY".to_string(),
+                String::new(),
+            )
+        } else {
+            let secs_left = ((1.0 - hold_p) * REC_HOLD_SECONDS).ceil().max(1.0) as u32;
+            (
+                format!("HOLD REC TO RECORD ({secs_left}s)..."),
+                "Keep holding until the red circle completes".to_string(),
+                "ARM".to_string(),
+                String::new(),
+            )
+        }
     } else if recording {
         (
             "RECORDING IN PROGRESS".to_string(),
@@ -382,7 +404,7 @@ pub fn show_deck_panel(
         Pos2::new(disp_rect.left() + 8.0 * scale, disp_rect.top() + 8.0 * scale),
         Vec2::new(56.0 * scale, 18.0 * scale),
     );
-    let badge_col = if recording || rec_arm_progress.is_some() {
+    let badge_col = if recording || rec_hold_progress.is_some() {
         Color32::from_rgb(229, 72, 77)
     } else if status == TransportStatus::Play && !paused {
         Color32::from_rgb(83, 215, 105)
@@ -415,7 +437,7 @@ pub fn show_deck_panel(
         Align2::LEFT_CENTER,
         truncate_display(&line1, 36),
         FontId::proportional(13.5 * scale),
-        if recording || rec_arm_progress.is_some() {
+        if recording || rec_hold_progress.is_some() {
             Color32::from_rgb(255, 110, 110)
         } else {
             Color32::from_rgb(255, 198, 92)
@@ -526,15 +548,14 @@ pub fn show_deck_panel(
     }
 
     // ── 5. Lower Mechanical Transport Key Bay (Pure Vector Icons) ───────────────
-    let rec_engaged = recording || rec_arm_progress.is_some();
     let keys: &[(TransportIcon, &str, bool, Color32, DeckUiAction, &str)] = &[
         (TransportIcon::Eject, "EJECT", false, Color32::from_rgb(220, 224, 232), DeckUiAction::Eject, tr(lang, "Eject cassette and return to shelf (Esc)")),
         (TransportIcon::Stop, "STOP", false, Color32::from_rgb(235, 145, 75), DeckUiAction::Stop, tr(lang, "Stop tape")),
         (TransportIcon::Rwnd, "RWND", status == TransportStatus::Rwnd, Color32::from_rgb(255, 190, 50), DeckUiAction::Rewind, tr(lang, "Rewind tape (Left Arrow)")),
-        (TransportIcon::Play, "PLAY", status == TransportStatus::Play || rec_engaged, Color32::from_rgb(83, 215, 105), DeckUiAction::Play, tr(lang, "Play cassette (Space)")),
+        (TransportIcon::Play, "PLAY", status == TransportStatus::Play || recording, Color32::from_rgb(83, 215, 105), DeckUiAction::Play, tr(lang, "Play cassette (Space)")),
         (TransportIcon::Ffwd, "FFWD", status == TransportStatus::Ffwd, Color32::from_rgb(255, 190, 50), DeckUiAction::Ffwd, tr(lang, "Fast forward tape (Right Arrow)")),
         (TransportIcon::Pause, "PAUSE", paused, Color32::from_rgb(255, 176, 0), DeckUiAction::Pause, tr(lang, "Pause / resume playback")),
-        (TransportIcon::Rec(rec_arm_progress), "REC", rec_engaged, Color32::from_rgb(245, 68, 72), DeckUiAction::ToggleRecord, tr(lang, "Start / stop audio recording onto this side (Key R)")),
+        (TransportIcon::Rec(rec_hold_progress), "REC", recording, Color32::from_rgb(245, 68, 72), DeckUiAction::ToggleRecord, tr(lang, "Hold REC for 3s and release to start recording (click to stop)")),
         (TransportIcon::Flip, "FLIP", false, Color32::from_rgb(120, 195, 255), DeckUiAction::Reverse, tr(lang, "Flip cassette to the other side (3D)")),
     ];
 
@@ -545,7 +566,11 @@ pub fn show_deck_panel(
     for (i, (icon, label, latched, led_col, act, tip)) in keys.iter().enumerate() {
         let kx = bay_x + i as f32 * (key_w + gap);
         let krect = to_rect(kx, 136.0, key_w, 48.0);
-        if transport_key(ui, krect, *icon, label, *latched, *led_col, scale, tip) {
+        if matches!(act, DeckUiAction::ToggleRecord) {
+            if transport_key_rec_hold(ui, krect, recording, &mut state.rec_hold_started, *led_col, scale, tip) {
+                actions.push(DeckUiAction::ToggleRecord);
+            }
+        } else if transport_key(ui, krect, *icon, label, *latched, *led_col, scale, tip) {
             actions.push(act.clone());
         }
     }
@@ -867,6 +892,9 @@ fn paint_transport_icon(p: &egui::Painter, center: Pos2, icon: TransportIcon, si
                     }
                 }
                 p.circle_stroke(center, r, Stroke::new((size * 0.11).max(1.1_f32), ring_col));
+                if progress >= 1.0 {
+                    p.circle_filled(center, r * 1.45, Color32::from_rgba_unmultiplied(255, 68, 72, 85));
+                }
             } else {
                 // Iconic solid crimson record dot
                 let red = if col == Color32::WHITE {
@@ -910,6 +938,113 @@ fn paint_transport_icon(p: &egui::Painter, center: Pos2, icon: TransportIcon, si
             ));
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn transport_key_rec_hold(
+    ui: &mut Ui,
+    rect: Rect,
+    recording: bool,
+    hold_started: &mut Option<Instant>,
+    led_col: Color32,
+    scale: f32,
+    tip: &str,
+) -> bool {
+    let resp = ui.allocate_rect(rect, Sense::click_and_drag());
+    let mut trigger = false;
+    let mut progress: Option<f32> = None;
+
+    let pointer_in = ui
+        .ctx()
+        .pointer_latest_pos()
+        .is_some_and(|pos| rect.contains(pos));
+
+    if recording {
+        *hold_started = None;
+        if resp.clicked() {
+            trigger = true;
+        }
+    } else if resp.is_pointer_button_down_on() {
+        if pointer_in {
+            let t0 = *hold_started.get_or_insert_with(Instant::now);
+            let p = (t0.elapsed().as_secs_f32() / REC_HOLD_SECONDS).clamp(0.0, 1.0);
+            progress = Some(p);
+            ui.ctx().request_repaint();
+        } else {
+            // Dragging off REC aborts the hold cleanly
+            *hold_started = None;
+        }
+    } else if let Some(t0) = hold_started.take() {
+        let held_secs = t0.elapsed().as_secs_f32();
+        let released_on_btn = pointer_in || resp.clicked() || resp.hovered();
+        if held_secs >= REC_HOLD_SECONDS && released_on_btn {
+            trigger = true;
+        }
+    }
+
+    let down = recording || resp.is_pointer_button_down_on();
+    let p = ui.painter().clone();
+    let key_rect = if down {
+        rect.translate(Vec2::new(0.0, 2.0 * scale))
+    } else {
+        rect
+    };
+
+    p.rect_filled(rect.expand(1.5), CornerRadius::same(4), Color32::from_rgb(14, 15, 18));
+
+    let fill = if down {
+        Color32::from_rgb(44, 48, 56)
+    } else if resp.hovered() {
+        Color32::from_rgb(76, 80, 90)
+    } else {
+        Color32::from_rgb(60, 64, 72)
+    };
+    p.rect_filled(key_rect, CornerRadius::same(4), fill);
+    p.rect_stroke(
+        key_rect,
+        CornerRadius::same(4),
+        Stroke::new(
+            1.2_f32,
+            if down {
+                Color32::from_rgb(30, 32, 36)
+            } else {
+                Color32::from_rgb(104, 110, 122)
+            },
+        ),
+        StrokeKind::Inside,
+    );
+
+    let led_rect = Rect::from_center_size(
+        Pos2::new(key_rect.center().x, key_rect.top() + 6.5 * scale),
+        Vec2::new(28.0 * scale, 3.0 * scale),
+    );
+    let led_lit = recording || progress.is_some_and(|v| v >= 1.0);
+    p.rect_filled(
+        led_rect,
+        CornerRadius::same(1),
+        if led_lit {
+            led_col
+        } else if progress.is_some() {
+            Color32::from_rgb(138, 42, 46)
+        } else {
+            Color32::from_rgb(28, 30, 34)
+        },
+    );
+
+    let fg = if down { Color32::WHITE } else { Color32::from_rgb(224, 228, 236) };
+    let icon_center = Pos2::new(key_rect.center().x - 21.0 * scale, key_rect.center().y + 4.5 * scale);
+    paint_transport_icon(&p, icon_center, TransportIcon::Rec(progress), 11.0 * scale, fg);
+
+    p.text(
+        Pos2::new(key_rect.center().x + 11.0 * scale, key_rect.center().y + 4.5 * scale),
+        Align2::CENTER_CENTER,
+        "REC",
+        FontId::proportional(11.0 * scale),
+        fg,
+    );
+
+    resp.on_hover_text(tip);
+    trigger
 }
 
 #[allow(clippy::too_many_arguments)]

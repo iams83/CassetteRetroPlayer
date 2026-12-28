@@ -30,7 +30,6 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const FLIP_DURATION_SECS: f32 = 0.62;
-const REC_ARM_SECS: f32 = 3.0;
 
 pub struct LaunchOptions {
     pub silent: bool,
@@ -76,7 +75,6 @@ pub struct CassetteRetroApp {
     audio: AudioEngine,
     loudness: LoudnessManager,
     recorder: AudioRecorder,
-    rec_arm_started: Option<Instant>,
     record_folder: Option<PathBuf>,
     media_keys: MediaKeysBridge,
 
@@ -171,7 +169,6 @@ impl CassetteRetroApp {
             audio,
             loudness,
             recorder: AudioRecorder::new(opts.record_max_minutes),
-            rec_arm_started: None,
             record_folder: opts.record_folder,
             media_keys,
             gpu,
@@ -226,7 +223,6 @@ impl CassetteRetroApp {
         let Some(cassette) = self.library.current_mut() else {
             return;
         };
-        self.rec_arm_started = None;
         if self.recorder.is_recording() {
             self.finish_recording();
             return;
@@ -321,12 +317,6 @@ impl CassetteRetroApp {
     }
 
     fn stop_transport(&mut self, play_click: bool) {
-        if self.rec_arm_started.take().is_some() {
-            if play_click {
-                self.audio.send(AudioCommand::PlayMechanic(MechanicSound::KeyClick));
-            }
-            return;
-        }
         if self.recorder.is_recording() {
             self.finish_recording();
             return;
@@ -427,20 +417,8 @@ impl CassetteRetroApp {
             self.finish_recording();
             return;
         }
-        if self.rec_arm_started.take().is_some() {
-            self.show_banner("Recording cancelled.");
-            return;
-        }
         if self.library.current().is_none() {
             self.show_banner("Load a cassette into the deck before recording.");
-            return;
-        }
-        self.stop_transport(false);
-        self.rec_arm_started = Some(Instant::now());
-    }
-
-    fn start_recording_now(&mut self) {
-        if self.library.current().is_none() {
             return;
         }
         self.stop_transport(false);
@@ -953,15 +931,6 @@ impl CassetteRetroApp {
             needs_repaint = true;
         }
 
-        // 2b. Check 3-second REC arming countdown before starting actual recording
-        if let Some(arm_t0) = self.rec_arm_started {
-            if arm_t0.elapsed().as_secs_f32() >= REC_ARM_SECS {
-                self.rec_arm_started = None;
-                self.start_recording_now();
-            }
-            needs_repaint = true;
-        }
-
         // 3. Recording watchdog
         if self.recorder.check_max_duration_exceeded() {
             self.finish_recording();
@@ -1260,9 +1229,6 @@ impl eframe::App for CassetteRetroApp {
                         .inner_margin(egui::Margin::symmetric(8, 6)),
                 )
                 .show(ctx, |ui| {
-                    let rec_arm_progress = self
-                        .rec_arm_started
-                        .map(|t0| (t0.elapsed().as_secs_f32() / REC_ARM_SECS).clamp(0.0, 1.0));
                     let actions = show_deck_panel(
                         ui,
                         &mut self.deck_ui,
@@ -1270,7 +1236,6 @@ impl eframe::App for CassetteRetroApp {
                         self.status,
                         self.paused,
                         self.recorder.is_recording(),
-                        rec_arm_progress,
                         self.case_shown,
                         &self.settings,
                         self.loudness.pending_count(),
@@ -1623,11 +1588,7 @@ impl eframe::App for CassetteRetroApp {
             });
 
         // Smart repaint scheduling: 60 FPS only when active/animating, ~0% CPU when idle!
-        if animating
-            || self.recorder.is_recording()
-            || self.rec_arm_started.is_some()
-            || self.loudness.pending_count() > 0
-        {
+        if animating || self.recorder.is_recording() || self.loudness.pending_count() > 0 {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
     }
