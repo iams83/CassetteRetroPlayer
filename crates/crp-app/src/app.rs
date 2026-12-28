@@ -1296,126 +1296,146 @@ impl eframe::App for CassetteRetroApp {
                             return;
                         };
 
-                        if self.case_shown {
-                            if let Some(act) = show_case_overlay(ui, cassette) {
-                                match act {
-                                    CaseOverlayAction::Close => self.case_shown = false,
-                                    CaseOverlayAction::JumpToTrack { side, track_index } => {
-                                        if let Some(c) = self.library.cassettes.get_mut(c_idx) {
-                                            c.current_side = side;
-                                            let frame_pos = c.side(side).track_start_frame(track_index);
-                                            c.set_current_frame(frame_pos);
-                                        }
-                                        self.case_shown = false;
-                                        self.start_playback();
-                                    }
-                                }
-                            }
-                            return;
-                        }
-
                         let avail = ui.available_size();
-                        let (rect, resp) = ui.allocate_exact_size(avail, Sense::click_and_drag());
+                        let mut case_action: Option<CaseOverlayAction> = None;
 
-                        // Interactive subtle 3D orbit while holding & dragging; springs smoothly back on release
-                        if resp.dragged_by(egui::PointerButton::Primary) {
-                            let delta = resp.drag_delta();
-                            self.player_orbit_returning = false;
-                            self.player_orbit_yaw =
-                                (self.player_orbit_yaw + delta.x * 0.0065).clamp(-0.62, 0.62);
-                            self.player_orbit_pitch =
-                                (self.player_orbit_pitch + delta.y * 0.0035).clamp(-0.22, 0.22);
-                            ctx.request_repaint();
-                        } else if !self.player_orbit_returning
-                            && (self.player_orbit_yaw.abs() > 0.001 || self.player_orbit_pitch.abs() > 0.001)
-                        {
-                            self.player_orbit_returning = true;
-                            ctx.request_repaint();
-                        }
+                        // When the tracklist (J-card) is open, split horizontally so the spinning 3D cassette stays visible on the left!
+                        let (well_w, card_w) = if self.case_shown {
+                            let cw = (avail.x * 0.43).clamp(280.0, 480.0);
+                            let ww = (avail.x - cw - 10.0).max(200.0);
+                            (ww, cw)
+                        } else {
+                            (avail.x, 0.0)
+                        };
 
-                        // Backlit tape deck well background
-                        ui.painter().rect_filled(
-                            rect,
-                            egui::CornerRadius::same(10),
-                            Color32::from_rgb(18, 20, 24),
-                        );
-                        ui.painter().rect_stroke(
-                            rect,
-                            egui::CornerRadius::same(10),
-                            egui::Stroke::new(2.0_f32, Color32::from_rgb(54, 58, 66)),
-                            egui::StrokeKind::Inside,
-                        );
+                        ui.horizontal_top(|ui| {
+                            let (rect, resp) = ui.allocate_exact_size(Vec2::new(well_w, avail.y), Sense::click_and_drag());
 
-                        // Compute yaw (resting or 180° cubic ease-in-out flip) + live orbit offset
-                        let base_yaw = if let Some(ref flip) = self.flip_anim {
-                            let t = (flip.started_at.elapsed().as_secs_f32() / FLIP_DURATION_SECS).clamp(0.0, 1.0);
-                            let ease = if t < 0.5 {
-                                4.0 * t * t * t
+                            // Interactive subtle 3D orbit while holding & dragging; springs smoothly back on release
+                            if resp.dragged_by(egui::PointerButton::Primary) {
+                                let delta = resp.drag_delta();
+                                self.player_orbit_returning = false;
+                                self.player_orbit_yaw =
+                                    (self.player_orbit_yaw + delta.x * 0.0065).clamp(-0.62, 0.62);
+                                self.player_orbit_pitch =
+                                    (self.player_orbit_pitch + delta.y * 0.0035).clamp(-0.22, 0.22);
+                                ctx.request_repaint();
+                            } else if !self.player_orbit_returning
+                                && (self.player_orbit_yaw.abs() > 0.001 || self.player_orbit_pitch.abs() > 0.001)
+                            {
+                                self.player_orbit_returning = true;
+                                ctx.request_repaint();
+                            }
+
+                            // Backlit tape deck well background
+                            ui.painter().rect_filled(
+                                rect,
+                                egui::CornerRadius::same(10),
+                                Color32::from_rgb(18, 20, 24),
+                            );
+                            ui.painter().rect_stroke(
+                                rect,
+                                egui::CornerRadius::same(10),
+                                egui::Stroke::new(2.0_f32, Color32::from_rgb(54, 58, 66)),
+                                egui::StrokeKind::Inside,
+                            );
+
+                            // Compute yaw (resting or 180° cubic ease-in-out flip) + live orbit offset
+                            let base_yaw = if let Some(ref flip) = self.flip_anim {
+                                let t = (flip.started_at.elapsed().as_secs_f32() / FLIP_DURATION_SECS).clamp(0.0, 1.0);
+                                let ease = if t < 0.5 {
+                                    4.0 * t * t * t
+                                } else {
+                                    1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+                                };
+                                let start_yaw = if flip.outgoing_side == Side::A { 0.0 } else { PI };
+                                start_yaw + ease * PI
+                            } else if cassette.current_side == Side::A {
+                                0.0
                             } else {
-                                1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+                                PI
                             };
-                            let start_yaw = if flip.outgoing_side == Side::A { 0.0 } else { PI };
-                            start_yaw + ease * PI
-                        } else if cassette.current_side == Side::A {
-                            0.0
-                        } else {
-                            PI
-                        };
-                        let yaw = base_yaw + self.player_orbit_yaw;
-                        let pitch = self.player_orbit_pitch;
+                            let yaw = base_yaw + self.player_orbit_yaw;
+                            let pitch = self.player_orbit_pitch;
 
-                        let spool_angle = if cassette.current_side == Side::A {
-                            self.rotation
-                        } else {
-                            -self.rotation
-                        };
+                            let spool_angle = if cassette.current_side == Side::A {
+                                self.rotation
+                            } else {
+                                -self.rotation
+                            };
 
-                        let dpr = ctx.pixels_per_point();
-                        let inner_rect = rect.shrink(10.0);
-                        let w = (inner_rect.width().max(64.0) * dpr).round() as u32;
-                        let h = (inner_rect.height().max(48.0) * dpr).round() as u32;
+                            let dpr = ctx.pixels_per_point();
+                            let inner_rect = rect.shrink(10.0);
+                            let w = (inner_rect.width().max(64.0) * dpr).round() as u32;
+                            let h = (inner_rect.height().max(48.0) * dpr).round() as u32;
 
-                        if let Some(gpu) = self.gpu.as_mut() {
-                            let tex_id = gpu.render_player_view(
-                                render_state,
-                                c_idx,
-                                cassette,
-                                w,
-                                h,
-                                yaw,
-                                pitch,
-                                spool_angle,
-                            );
-                            // Contact shadow cleanly clipped inside deck well
-                            let well_painter = ui.painter().with_clip_rect(rect.shrink(3.0));
-                            well_painter.image(
-                                tex_id,
-                                inner_rect.translate(Vec2::new(6.0, 8.0)),
-                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                Color32::from_rgba_unmultiplied(0, 0, 0, 95),
-                            );
-                            well_painter.image(
-                                tex_id,
-                                inner_rect,
-                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                Color32::WHITE,
-                            );
-                        }
-
-                        resp.context_menu(|ui| {
-                            if ui.button(tr(self.lang, "Edit case design...")).clicked() {
-                                self.view = ActiveView::DesignEditor(DesignEditorState::new(c_idx, cassette.current_side));
-                                ui.close_menu();
+                            if let Some(gpu) = self.gpu.as_mut() {
+                                let tex_id = gpu.render_player_view(
+                                    render_state,
+                                    c_idx,
+                                    cassette,
+                                    w,
+                                    h,
+                                    yaw,
+                                    pitch,
+                                    spool_angle,
+                                );
+                                // Contact shadow cleanly clipped inside deck well
+                                let well_painter = ui.painter().with_clip_rect(rect.shrink(3.0));
+                                well_painter.image(
+                                    tex_id,
+                                    inner_rect.translate(Vec2::new(6.0, 8.0)),
+                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                    Color32::from_rgba_unmultiplied(0, 0, 0, 95),
+                                );
+                                well_painter.image(
+                                    tex_id,
+                                    inner_rect,
+                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                    Color32::WHITE,
+                                );
                             }
-                            if ui.button(tr(self.lang, "Edit content...")).clicked() {
-                                self.view = ActiveView::ContentEditor { cassette_index: c_idx };
-                                ui.close_menu();
-                            }
-                            if ui.button(tr(self.lang, "Show track list (I)")).clicked() {
-                                self.case_shown = true;
-                                ui.close_menu();
+
+                            resp.context_menu(|ui| {
+                                if ui.button(tr(self.lang, "Edit case design...")).clicked() {
+                                    self.view = ActiveView::DesignEditor(DesignEditorState::new(c_idx, cassette.current_side));
+                                    ui.close_menu();
+                                }
+                                if ui.button(tr(self.lang, "Edit content...")).clicked() {
+                                    self.view = ActiveView::ContentEditor { cassette_index: c_idx };
+                                    ui.close_menu();
+                                }
+                                if ui.button(tr(self.lang, "Show track list (I)")).clicked() {
+                                    self.case_shown = !self.case_shown;
+                                    ui.close_menu();
+                                }
+                            });
+
+                            if self.case_shown {
+                                ui.add_space(6.0);
+                                ui.allocate_ui_with_layout(
+                                    Vec2::new(card_w, avail.y),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        case_action = show_case_overlay(ui, cassette);
+                                    },
+                                );
                             }
                         });
+
+                        if let Some(act) = case_action {
+                            match act {
+                                CaseOverlayAction::Close => self.case_shown = false,
+                                CaseOverlayAction::JumpToTrack { side, track_index } => {
+                                    if let Some(c) = self.library.cassettes.get_mut(c_idx) {
+                                        c.current_side = side;
+                                        let frame_pos = c.side(side).track_start_frame(track_index);
+                                        c.set_current_frame(frame_pos);
+                                    }
+                                    self.start_playback();
+                                }
+                            }
+                        }
                     }
 
                     ActiveView::DesignEditor(editor_state) => {
