@@ -8,6 +8,15 @@ use tiny_skia::{
     SpreadMode, Stroke, Transform,
 };
 
+/// Oversampling factor for baked cassette sticker textures (`3x` -> `2040×960` for Full labels),
+/// paired with GPU mipmaps + 16x anisotropic filtering for razor-sharp typography at any zoom or angle.
+const LABEL_SCALE: u32 = 3;
+
+#[inline]
+fn label_xform() -> Transform {
+    Transform::from_scale(LABEL_SCALE as f32, LABEL_SCALE as f32)
+}
+
 #[derive(Debug, Clone)]
 pub struct RgbaBitmap {
     pub width: u32,
@@ -68,7 +77,7 @@ impl LabelBaker {
             LabelShape::TopStrip => (680u32, 108u32),
         };
 
-        let mut pixmap = Pixmap::new(w, h).expect("label pixmap");
+        let mut pixmap = Pixmap::new(w * LABEL_SCALE, h * LABEL_SCALE).expect("label pixmap");
         let wf = w as f32;
         let hf = h as f32;
         let primary = design.label_color(0);
@@ -549,10 +558,12 @@ impl LabelBaker {
         if text.is_empty() {
             return;
         }
-        let metrics = Metrics::new(font_size, font_size * 1.25);
+        let s = LABEL_SCALE as f32;
+        let fs = font_size * s;
+        let metrics = Metrics::new(fs, fs * 1.25);
         let mut buffer = Buffer::new(&mut self.font_system, metrics);
-        let max_w = (pixmap.width() as f32 - 48.0).max(80.0);
-        buffer.set_size(&mut self.font_system, Some(max_w), Some(font_size * 1.6));
+        let max_w = (pixmap.width() as f32 - 48.0 * s).max(80.0 * s);
+        buffer.set_size(&mut self.font_system, Some(max_w), Some(fs * 1.6));
 
         let fam = if family.trim().is_empty() {
             Family::SansSerif
@@ -572,8 +583,8 @@ impl LabelBaker {
             .next()
             .map(|r| r.line_w)
             .unwrap_or(0.0);
-        let start_x = (cx - line_w * 0.5).round() as i32;
-        let start_y = (cy - font_size * 0.62).round() as i32;
+        let start_x = (cx * s - line_w * 0.5).round() as i32;
+        let start_y = (cy * s - fs * 0.62).round() as i32;
 
         let pw = pixmap.width() as i32;
         let ph = pixmap.height() as i32;
@@ -609,7 +620,7 @@ impl LabelBaker {
 /// Bakes the iconic standard-cassette window scale tick marks (`0 · 50 · 100`) onto a transparent RGBA texture.
 pub fn bake_window_glass_texture() -> RgbaBitmap {
     let (w, h) = (256u32, 128u32);
-    let mut pixmap = Pixmap::new(w, h).expect("window glass pixmap");
+    let mut pixmap = Pixmap::new(w * LABEL_SCALE, h * LABEL_SCALE).expect("window glass pixmap");
     let tick_col = RgbColor::from_hex(0xE8EEF6);
 
     for i in 0..=10 {
@@ -628,15 +639,16 @@ fn skia_color(c: RgbColor, a: u8) -> Color {
 }
 
 fn fill_rect(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, c: RgbColor) {
-    let w = w.max(1.0);
-    let h = h.max(1.0);
-    let Some(rect) = Rect::from_xywh(x, y, w, h) else {
+    let s = LABEL_SCALE as f32;
+    let sw = (w * s).max(1.0);
+    let sh = (h * s).max(1.0);
+    let Some(rect) = Rect::from_xywh(x * s, y * s, sw, sh) else {
         return;
     };
     let mut paint = Paint::default();
     paint.set_color(skia_color(c, 255));
     // Avoid tiny-skia 0.11 hairline_aa debug assert on thin (< 2px) AA rects
-    paint.anti_alias = w >= 2.0 && h >= 2.0;
+    paint.anti_alias = sw >= 2.0 && sh >= 2.0;
     pixmap.fill_rect(rect, &paint, Transform::identity(), None);
 }
 
@@ -661,7 +673,7 @@ fn fill_round_rect(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, 
         let mut paint = Paint::default();
         paint.set_color(skia_color(c, 255));
         paint.anti_alias = true;
-        pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        pixmap.fill_path(&path, &paint, FillRule::Winding, label_xform(), None);
     }
 }
 
@@ -692,7 +704,7 @@ fn fill_vgrad_round_rect(
         } else {
             paint.set_color(skia_color(top, 255));
         }
-        pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        pixmap.fill_path(&path, &paint, FillRule::Winding, label_xform(), None);
     }
 }
 
@@ -709,7 +721,7 @@ fn draw_writing_lines(pixmap: &mut Pixmap, x0: f32, x1: f32, ys: &[f32], color: 
         pb.move_to(x0, y);
         pb.line_to(x1, y);
         if let Some(path) = pb.finish() {
-            pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+            pixmap.stroke_path(&path, &paint, &stroke, label_xform(), None);
         }
     }
 }
@@ -726,7 +738,7 @@ fn draw_diagonal_band(pixmap: &mut Pixmap, x0: f32, y0: f32, x1: f32, y1: f32, w
             width,
             ..Default::default()
         };
-        pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+        pixmap.stroke_path(&path, &paint, &stroke, label_xform(), None);
     }
 }
 
@@ -757,7 +769,7 @@ fn fill_hgrad_round_rect(
         } else {
             paint.set_color(skia_color(left, 255));
         }
-        pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        pixmap.fill_path(&path, &paint, FillRule::Winding, label_xform(), None);
     }
 }
 
@@ -766,7 +778,7 @@ fn fill_circle(pixmap: &mut Pixmap, cx: f32, cy: f32, r: f32, c: RgbColor) {
         let mut paint = Paint::default();
         paint.set_color(skia_color(c, 255));
         paint.anti_alias = true;
-        pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        pixmap.fill_path(&path, &paint, FillRule::Winding, label_xform(), None);
     }
 }
 
@@ -792,7 +804,7 @@ fn fill_polygon(pixmap: &mut Pixmap, pts: &[(f32, f32)], c: RgbColor) {
         let mut paint = Paint::default();
         paint.set_color(skia_color(c, 255));
         paint.anti_alias = true;
-        pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        pixmap.fill_path(&path, &paint, FillRule::Winding, label_xform(), None);
     }
 }
 

@@ -272,6 +272,9 @@ impl CassetteGpuRenderer {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::FilterMode::Linear,
+            lod_min_clamp: 0.0,
+            lod_max_clamp: 32.0,
+            anisotropy_clamp: 16,
             address_mode_u: wgpu::AddressMode::ClampToEdge,
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             ..Default::default()
@@ -532,16 +535,20 @@ fn upload_rgba_texture(
     label: &str,
     bmp: &RgbaBitmap,
 ) -> wgpu::TextureView {
+    let w = bmp.width.max(1);
+    let h = bmp.height.max(1);
+    let (mip_levels, mip_data) = build_srgb_mip_chain(&bmp.rgba, w, h);
+
     let tex = device.create_texture_with_data(
         queue,
         &wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d {
-                width: bmp.width.max(1),
-                height: bmp.height.max(1),
+                width: w,
+                height: h,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
+            mip_level_count: mip_levels,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: TARGET_FORMAT,
@@ -549,7 +556,78 @@ fn upload_rgba_texture(
             view_formats: &[],
         },
         wgpu::util::TextureDataOrder::LayerMajor,
-        &bmp.rgba,
+        &mip_data,
     );
     tex.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// Generates a full gamma-aware mipmap chain (packed tightly mip 0..N-1) so 3x-supersampled
+/// cassette labels stay razor-sharp both zoomed-in and minified/tilted with 16x anisotropy.
+fn build_srgb_mip_chain(base: &[u8], base_w: u32, base_h: u32) -> (u32, Vec<u8>) {
+    let max_dim = base_w.max(base_h);
+    let mip_levels = (32 - max_dim.leading_zeros()).max(1);
+    if mip_levels == 1 {
+        return (1, base.to_vec());
+    }
+
+    // Fast lookup table for sRGB u8 -> linear f32
+    let mut srgb_to_lin = [0.0f32; 256];
+    for (i, slot) in srgb_to_lin.iter_mut().enumerate() {
+        let s = i as f32 / 255.0;
+        *slot = if s <= 0.04045 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        };
+    }
+    let lin_to_srgb = |l: f32| -> u8 {
+        let l = l.clamp(0.0, 1.0);
+        let s = if l <= 0.003_130_8 {
+            l * 12.92
+        } else {
+            1.055 * l.powf(1.0 / 2.4) - 0.055
+        };
+        (s * 255.0).round().clamp(0.0, 255.0) as u8
+    };
+
+    let mut all = Vec::with_capacity((base.len() * 4) / 3 + 64);
+    all.extend_from_slice(base);
+
+    let mut prev = base.to_vec();
+    let mut pw = base_w as usize;
+    let mut ph = base_h as usize;
+
+    for _ in 1..mip_levels {
+        let nw = (pw / 2).max(1);
+        let nh = (ph / 2).max(1);
+        let mut next = vec![0u8; nw * nh * 4];
+        for y in 0..nh {
+            let sy0 = (y * 2).min(ph - 1);
+            let sy1 = (y * 2 + 1).min(ph - 1);
+            for x in 0..nw {
+                let sx0 = (x * 2).min(pw - 1);
+                let sx1 = (x * 2 + 1).min(pw - 1);
+                let coords = [(sx0, sy0), (sx1, sy0), (sx0, sy1), (sx1, sy1)];
+                let (mut r, mut g, mut b, mut a) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+                for (sx, sy) in coords {
+                    let idx = (sy * pw + sx) * 4;
+                    r += srgb_to_lin[prev[idx] as usize];
+                    g += srgb_to_lin[prev[idx + 1] as usize];
+                    b += srgb_to_lin[prev[idx + 2] as usize];
+                    a += prev[idx + 3] as f32 / 255.0;
+                }
+                let dst = (y * nw + x) * 4;
+                next[dst] = lin_to_srgb(r * 0.25);
+                next[dst + 1] = lin_to_srgb(g * 0.25);
+                next[dst + 2] = lin_to_srgb(b * 0.25);
+                next[dst + 3] = (a * 0.25 * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+        all.extend_from_slice(&next);
+        prev = next;
+        pw = nw;
+        ph = nh;
+    }
+
+    (mip_levels, all)
 }

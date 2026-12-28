@@ -76,6 +76,12 @@ impl GpuCassetteBridge {
         };
 
         if needs_rebuild {
+            // Bound cached full-resolution 3x GPU assets so huge libraries keep VRAM footprint lean
+            if !self.assets.contains_key(&index) && self.assets.len() >= 12 {
+                if let Some(&evict_key) = self.assets.keys().find(|&&k| k != index) {
+                    self.assets.remove(&evict_key);
+                }
+            }
             let mins = cassette.tape_length_minutes();
             let label_a = self.label_baker.bake_label(&cassette.design, &cassette.side_a, mins);
             let label_b = self.label_baker.bake_label(&cassette.design, &cassette.side_b, mins);
@@ -176,7 +182,7 @@ impl GpuCassetteBridge {
         };
 
         if needs_render {
-            let (tw, th) = (440u32, 280u32);
+            let (tw, th) = (880u32, 560u32);
             self.ensure_asset(render_state, index, cassette);
             let asset = &self.assets.get(&index).unwrap().gpu;
             let yaw = match cassette.current_side {
