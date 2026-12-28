@@ -407,12 +407,6 @@ pub fn show_library_view(
                                                 CornerRadius::same(4),
                                                 Color32::from_rgba_unmultiplied(255, 180, 50, 38),
                                             );
-                                        } else if pos % 2 == 1 {
-                                            ui.painter().rect_filled(
-                                                row_rect,
-                                                CornerRadius::same(3),
-                                                Color32::from_rgba_unmultiplied(255, 255, 255, 8),
-                                            );
                                         }
 
                                         let num_str = format!("{:02}.", pos + 1);
