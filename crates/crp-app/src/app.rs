@@ -85,6 +85,7 @@ pub struct CassetteRetroApp {
     missing_count: usize,
     shelf_filter: String,
     focus_shelf_filter: bool,
+    library_list_shown: bool,
     content_editor_pointer_side: Option<Side>,
     obj_export_dialog: Option<PathBuf>,
 }
@@ -173,6 +174,7 @@ impl CassetteRetroApp {
             missing_count,
             shelf_filter: String::new(),
             focus_shelf_filter: false,
+            library_list_shown: false,
             content_editor_pointer_side: None,
             obj_export_dialog: None,
         }
@@ -1231,6 +1233,7 @@ impl eframe::App for CassetteRetroApp {
                                 self.missing_count,
                                 &mut self.shelf_filter,
                                 &mut self.focus_shelf_filter,
+                                &mut self.library_list_shown,
                                 self.lang,
                             );
                             for act in acts {

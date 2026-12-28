@@ -60,6 +60,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         } else {
             base_rgb = sampled.rgb;
             alpha = alpha * sampled.a;
+            if (alpha < 0.05) {
+                discard;
+            }
         }
     }
 

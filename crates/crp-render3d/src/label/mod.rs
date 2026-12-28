@@ -87,8 +87,8 @@ impl LabelBaker {
 
         match design.design {
             CassetteDesign::Basic => {
-                fill_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 28.0, primary);
-                fill_round_rect(&mut pixmap, 6.0, 6.0, wf - 12.0, hf - 12.0, 24.0, primary.darker().darker());
+                fill_rect(&mut pixmap, 0.0, 0.0, wf, hf, primary);
+                fill_round_rect(&mut pixmap, 6.0, 6.0, wf - 12.0, hf - 12.0, 12.0, primary.darker().darker());
                 fill_rect(&mut pixmap, 0.0, 22.0, wf, 82.0, primary);
                 draw_writing_lines(&mut pixmap, 26.0, wf - 26.0, &[52.0, 82.0], primary.darker());
                 self.draw_text_centered(&mut pixmap, wf * 0.92, hf * 0.62, side_letter, 36.0, true, &design.header_font_family, text_col);
@@ -97,8 +97,8 @@ impl LabelBaker {
                 self.draw_header_body(&mut pixmap, wf, 24.0, 62.0, side, design, text_col);
             }
             CassetteDesign::Rainbow => {
-                fill_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 28.0, primary);
-                fill_round_rect(&mut pixmap, 6.0, 6.0, wf - 12.0, hf - 12.0, 24.0, secondary);
+                fill_rect(&mut pixmap, 0.0, 0.0, wf, hf, primary);
+                fill_round_rect(&mut pixmap, 6.0, 6.0, wf - 12.0, hf - 12.0, 12.0, secondary);
                 let stripes = [
                     RgbColor::new(234, 83, 112),
                     RgbColor::new(238, 122, 81),
@@ -117,8 +117,8 @@ impl LabelBaker {
                 self.draw_header_body(&mut pixmap, wf, 24.0, 60.0, side, design, text_col);
             }
             CassetteDesign::Plain => {
-                fill_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 28.0, primary);
-                fill_round_rect(&mut pixmap, 6.0, 6.0, wf - 12.0, hf - 12.0, 24.0, secondary);
+                fill_rect(&mut pixmap, 0.0, 0.0, wf, hf, primary);
+                fill_round_rect(&mut pixmap, 6.0, 6.0, wf - 12.0, hf - 12.0, 12.0, secondary);
                 fill_rect(&mut pixmap, 0.0, 120.0, wf, 128.0, primary);
                 draw_writing_lines(&mut pixmap, 26.0, wf - 26.0, &[46.0, 78.0], secondary.darker());
                 self.draw_text_centered(&mut pixmap, wf * 0.92, hf * 0.62, side_letter, 34.0, true, &design.header_font_family, primary.contrast_text());
@@ -129,7 +129,7 @@ impl LabelBaker {
                 let dark = RgbColor::from_hex(0x1F2228);
                 let band = if primary.luminance() > 0.78 { secondary } else { primary };
                 let ink = band.contrast_text();
-                fill_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 24.0, dark);
+                fill_rect(&mut pixmap, 0.0, 0.0, wf, hf, dark);
                 fill_vgrad_round_rect(&mut pixmap, 14.0, 10.0, wf - 28.0, 78.0, 12.0, band.lighten(0.10), band.scale(0.84));
                 draw_writing_lines(&mut pixmap, 28.0, wf - 28.0, &[46.0, 72.0], band.mix(ink, 0.25));
                 fill_round_rect(&mut pixmap, 24.0, 272.0, 38.0, 34.0, 6.0, band);
@@ -140,8 +140,8 @@ impl LabelBaker {
             }
             CassetteDesign::GoldStudio => {
                 let gold = RgbColor::from_hex(0xD4AF37).mix(primary, 0.45);
-                fill_vgrad_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 16.0, gold.scale(0.82), gold.scale(0.52));
-                fill_round_rect(&mut pixmap, 10.0, 10.0, wf - 20.0, hf - 20.0, 12.0, RgbColor::from_hex(0x181611));
+                fill_vgrad_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 0.0, gold.scale(0.82), gold.scale(0.52));
+                fill_round_rect(&mut pixmap, 10.0, 10.0, wf - 20.0, hf - 20.0, 8.0, RgbColor::from_hex(0x181611));
                 fill_rect(&mut pixmap, 22.0, hf - 22.0, wf - 44.0, 3.0, gold);
                 self.draw_text_centered(&mut pixmap, 48.0, hf * 0.50, side_letter, 32.0, true, &design.header_font_family, gold);
                 self.draw_text_centered(&mut pixmap, wf - 56.0, hf * 0.50, &mins_str, 20.0, true, &design.header_font_family, gold);
@@ -149,7 +149,7 @@ impl LabelBaker {
                 self.draw_text_centered(&mut pixmap, wf * 0.50, hf * 0.72, &format!("STUDIO MASTER  •  {dur_str}"), 13.0, false, &design.body_text_font_family, gold);
             }
             CassetteDesign::Diagonal90 => {
-                fill_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 24.0, secondary);
+                fill_rect(&mut pixmap, 0.0, 0.0, wf, hf, secondary);
                 // Bold diagonal retro stripe across bottom-left to top-right
                 draw_diagonal_band(&mut pixmap, 0.0, hf, wf * 0.65, 0.0, 95.0, primary);
                 draw_diagonal_band(&mut pixmap, wf * 0.12, hf, wf * 0.80, 0.0, 26.0, primary.lighten(0.28));
@@ -161,7 +161,7 @@ impl LabelBaker {
             }
             CassetteDesign::TechGrid => {
                 let bg = RgbColor::from_hex(0x14181F);
-                fill_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 18.0, bg);
+                fill_rect(&mut pixmap, 0.0, 0.0, wf, hf, bg);
                 // Technical subtle grid lines
                 let grid_col = primary.mix(bg, 0.68);
                 for gx in (20..w).step_by(24) {
@@ -178,7 +178,7 @@ impl LabelBaker {
             }
             CassetteDesign::Neon90 => {
                 let bg = RgbColor::from_hex(0x141224);
-                fill_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 24.0, bg);
+                fill_rect(&mut pixmap, 0.0, 0.0, wf, hf, bg);
                 fill_rect(&mut pixmap, 14.0, 96.0, wf - 28.0, 6.0, primary);
                 fill_rect(&mut pixmap, 14.0, 106.0, wf - 28.0, 4.0, secondary);
                 fill_rect(&mut pixmap, 14.0, hf - 48.0, wf - 28.0, 4.0, secondary);
@@ -188,7 +188,7 @@ impl LabelBaker {
                 self.draw_header_body(&mut pixmap, wf, 20.0, 56.0, side, design, RgbColor::from_hex(0xF6F6FF));
             }
             CassetteDesign::MetalPro => {
-                fill_vgrad_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 16.0, RgbColor::from_hex(0x2F343C), RgbColor::from_hex(0x1A1D22));
+                fill_vgrad_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 0.0, RgbColor::from_hex(0x2F343C), RgbColor::from_hex(0x1A1D22));
                 fill_rect(&mut pixmap, 12.0, 12.0, wf - 24.0, 58.0, primary);
                 let ink = primary.contrast_text();
                 self.draw_text_centered(&mut pixmap, 48.0, 41.0, side_letter, 28.0, true, &design.header_font_family, ink);
@@ -197,7 +197,7 @@ impl LabelBaker {
                 self.draw_text_centered(&mut pixmap, wf * 0.50, hf - 22.0, &format!("TYPE IV METAL  •  {dur_str}"), 15.0, true, &design.body_text_font_family, RgbColor::from_hex(0xDCE2EC));
             }
             CassetteDesign::Sunburst90 => {
-                fill_vgrad_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 24.0, primary, secondary);
+                fill_vgrad_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 0.0, primary, secondary);
                 fill_round_rect(&mut pixmap, 20.0, 14.0, wf - 40.0, 84.0, 12.0, RgbColor::from_hex(0xFBF6E8));
                 draw_writing_lines(&mut pixmap, 36.0, wf - 36.0, &[46.0, 74.0], primary.mix(secondary, 0.4));
                 self.draw_text_centered(&mut pixmap, 54.0, 286.0, &mins_num, 30.0, true, &design.header_font_family, RgbColor::WHITE);
@@ -206,14 +206,14 @@ impl LabelBaker {
                 self.draw_header_body(&mut pixmap, wf, 20.0, 56.0, side, design, RgbColor::from_hex(0x231A14));
             }
             CassetteDesign::CrystalClear => {
-                fill_vgrad_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 14.0, secondary.lighten(0.08), secondary.scale(0.88));
+                fill_vgrad_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 0.0, secondary.lighten(0.08), secondary.scale(0.88));
                 fill_round_rect(&mut pixmap, 14.0, 18.0, 44.0, hf - 36.0, 8.0, primary);
                 self.draw_text_centered(&mut pixmap, 36.0, hf * 0.50, side_letter, 30.0, true, &design.header_font_family, primary.contrast_text());
                 self.draw_text_centered(&mut pixmap, wf - 46.0, hf * 0.50, &mins_num, 24.0, true, &design.header_font_family, primary);
                 self.draw_text_centered(&mut pixmap, wf * 0.50, hf * 0.48, &side.header_line, 26.0, true, &design.header_font_family, text_col);
             }
             CassetteDesign::Panorama80 => {
-                fill_vgrad_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 14.0, RgbColor::from_hex(0x1E232B), RgbColor::from_hex(0x12151B));
+                fill_vgrad_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 0.0, RgbColor::from_hex(0x1E232B), RgbColor::from_hex(0x12151B));
                 fill_rect(&mut pixmap, 14.0, hf - 14.0, wf - 28.0, 4.0, primary);
                 fill_round_rect(&mut pixmap, 18.0, 18.0, 44.0, 54.0, 8.0, primary);
                 self.draw_text_centered(&mut pixmap, 40.0, 45.0, side_letter, 26.0, true, &design.header_font_family, primary.contrast_text());
@@ -226,7 +226,7 @@ impl LabelBaker {
                 let matte = RgbColor::from_hex(0x16181C);
                 let accent = if primary.luminance() < 0.25 { RgbColor::from_hex(0xDFB13B) } else { primary };
                 let cream = RgbColor::from_hex(0xF6F0E0);
-                fill_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 22.0, matte);
+                fill_rect(&mut pixmap, 0.0, 0.0, wf, hf, matte);
                 // Top writing card
                 fill_round_rect(&mut pixmap, 18.0, 10.0, wf - 36.0, 74.0, 8.0, cream);
                 draw_writing_lines(&mut pixmap, 32.0, wf - 32.0, &[42.0, 68.0], accent.mix(cream, 0.45));
@@ -245,7 +245,7 @@ impl LabelBaker {
                 // Classic TDK D / SA geometric sticker with bold lower block & angled notch
                 let paper = RgbColor::from_hex(0xF7F7F5);
                 let ink = primary.contrast_text();
-                fill_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 24.0, paper);
+                fill_rect(&mut pixmap, 0.0, 0.0, wf, hf, paper);
                 // Top thin color accent cap
                 fill_rect(&mut pixmap, 0.0, 0.0, wf, 12.0, primary);
                 // Side wings & bottom band in bold primary with secondary bevel stripe
@@ -267,7 +267,7 @@ impl LabelBaker {
                 // Retro Sony HF-S cascading three-tone ribbon across middle & bottom
                 let paper = RgbColor::from_hex(0xFAF9F6);
                 let mid = primary.mix(secondary, 0.5);
-                fill_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 24.0, paper);
+                fill_rect(&mut pixmap, 0.0, 0.0, wf, hf, paper);
                 // Three crisp cascading bands
                 fill_rect(&mut pixmap, 0.0, 120.0, wf, 44.0, primary);
                 fill_rect(&mut pixmap, 0.0, 164.0, wf, 44.0, mid);
@@ -285,7 +285,7 @@ impl LabelBaker {
                 // Late-70s German Swiss-grid minimalist sticker (BASF LH Extra)
                 let warm_paper = RgbColor::from_hex(0xF3ECE0);
                 let dark = RgbColor::from_hex(0x1E1B18);
-                fill_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 22.0, warm_paper);
+                fill_rect(&mut pixmap, 0.0, 0.0, wf, hf, warm_paper);
                 // Thick architectural top bar
                 fill_rect(&mut pixmap, 0.0, 0.0, wf, 20.0, primary);
                 // Left & right Swiss index columns
@@ -305,7 +305,7 @@ impl LabelBaker {
             }
             CassetteDesign::FujiWave => {
                 // Late-80s Japanese Fuji DR-II smooth horizontal gradient frame (WideWindow)
-                fill_hgrad_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 22.0, primary, secondary);
+                fill_hgrad_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 0.0, primary, secondary);
                 // Clean white rounded writing card on top
                 fill_round_rect(&mut pixmap, 18.0, 10.0, wf - 36.0, 74.0, 12.0, RgbColor::from_hex(0xFAFBF8));
                 fill_rect(&mut pixmap, 32.0, 76.0, wf - 64.0, 3.0, primary);
@@ -322,7 +322,7 @@ impl LabelBaker {
                 // Mid-century Bauhaus geometric art tape on warm parchment
                 let parchment = RgbColor::from_hex(0xF5EFE2);
                 let charcoal = RgbColor::from_hex(0x1B1D20);
-                fill_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 22.0, parchment);
+                fill_rect(&mut pixmap, 0.0, 0.0, wf, hf, parchment);
                 // Geometric compositions on left & right wings and bottom band
                 fill_circle(&mut pixmap, 58.0, 186.0, 44.0, primary);
                 fill_rect(&mut pixmap, 12.0, 248.0, 160.0, 56.0, charcoal);
@@ -341,7 +341,7 @@ impl LabelBaker {
                 // Retro-futuristic 1984 Outrun CenterBand on SmokedClear shell (680x270)
                 let top_col = RgbColor::from_hex(0x160C2E);
                 let bot_col = primary.scale(0.55);
-                fill_vgrad_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 18.0, top_col, bot_col);
+                fill_vgrad_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 0.0, top_col, bot_col);
                 // Glowing neon horizon bars framing top and bottom
                 fill_rect(&mut pixmap, 14.0, 78.0, wf - 28.0, 4.0, primary);
                 fill_rect(&mut pixmap, 14.0, 85.0, wf - 28.0, 2.0, secondary);
@@ -362,7 +362,7 @@ impl LabelBaker {
                 // Engineering drafting blueprint CenterBand on CrystalClear shell (680x270)
                 let bp_bg = RgbColor::from_hex(0x0E3B6E).mix(primary, 0.35);
                 let line_col = RgbColor::from_hex(0xD8EEFF);
-                fill_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 16.0, bp_bg);
+                fill_rect(&mut pixmap, 0.0, 0.0, wf, hf, bp_bg);
                 // Drafting grid
                 let grid = bp_bg.lighten(0.18);
                 for gx in (20..w).step_by(20) {
@@ -390,7 +390,7 @@ impl LabelBaker {
                 let top_alu = RgbColor::from_hex(0xE8ECEF);
                 let bot_alu = RgbColor::from_hex(0xC2CAD2);
                 let ink = RgbColor::from_hex(0x1A1E24);
-                fill_vgrad_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 14.0, top_alu, bot_alu);
+                fill_vgrad_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 0.0, top_alu, bot_alu);
                 // Bold red/primary MASTER flag on left
                 fill_round_rect(&mut pixmap, 12.0, 12.0, 74.0, hf - 24.0, 8.0, primary);
                 self.draw_text_centered(&mut pixmap, 49.0, hf * 0.42, side_letter, 30.0, true, &design.header_font_family, primary.contrast_text());
@@ -412,7 +412,7 @@ impl LabelBaker {
                 // Sleek Y2K frosted dark top-strip on CrystalClear shell (TopStrip, 680x108)
                 let dark_top = RgbColor::from_hex(0x161C24);
                 let dark_bot = RgbColor::from_hex(0x0D1117);
-                fill_vgrad_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 14.0, dark_top, dark_bot);
+                fill_vgrad_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 0.0, dark_top, dark_bot);
                 // Angled dual-accent micro-chevron bars on left & right
                 fill_polygon(&mut pixmap, &[(10.0, 12.0), (30.0, 12.0), (18.0, hf - 12.0), (10.0, hf - 12.0)], primary);
                 fill_polygon(&mut pixmap, &[(34.0, 12.0), (44.0, 12.0), (32.0, hf - 12.0), (22.0, hf - 12.0)], secondary);

@@ -11,7 +11,7 @@ pub const Z_SHELL: f32 = 34.0;
 pub const Z_SHELL_BEVEL: f32 = 29.5;
 pub const Z_TRAP: f32 = 44.5;
 pub const Z_TRAP_BEVEL: f32 = 41.5;
-pub const Z_LABEL: f32 = 34.45;
+pub const Z_LABEL: f32 = 34.25;
 pub const Z_WINDOW_GLASS: f32 = 29.5;
 
 pub const SPOOL_X: f32 = 158.5;
@@ -824,19 +824,23 @@ fn build_labels(
         LabelShape::TopStrip => (LABEL_Y_TOP - 96.0, LABEL_Y_TOP),
     };
 
+    let outer_r = match label_shape {
+        LabelShape::Full | LabelShape::CenterBand => 16.0,
+        LabelShape::MinimalOval | LabelShape::TopStrip => 12.0,
+    };
     let outer = rounded_rect_ring(
         0.0,
         (y_top + y_bot) * 0.5,
         LABEL_HALF_W,
         (y_top - y_bot) * 0.5,
-        14.0,
-        5,
+        outer_r,
+        10,
     );
     let mut holes: Vec<Vec<[f32; 2]>> = Vec::new();
     match label_shape {
         LabelShape::Full => {
             if shell_style == ShellStyle::WideWindow {
-                holes.push(rounded_rect_ring(0.0, WIDE_WIN_CY, WIDE_WIN_HALF_W, WIDE_WIN_HALF_H, 28.0, 6));
+                holes.push(rounded_rect_ring(0.0, WIDE_WIN_CY, WIDE_WIN_HALF_W, WIDE_WIN_HALF_H, 28.0, 10));
             } else {
                 holes.push(rounded_rect_ring(
                     0.0,
@@ -844,14 +848,14 @@ fn build_labels(
                     WIN_HALF_W,
                     (WIN_Y_TOP - WIN_Y_BOT) * 0.5,
                     12.0,
-                    4,
+                    8,
                 ));
-                holes.push(circle_ring(-SPOOL_X, SPOOL_Y, SPOOL_HOLE_R + 3.0, 24, false));
-                holes.push(circle_ring(SPOOL_X, SPOOL_Y, SPOOL_HOLE_R + 3.0, 24, false));
+                holes.push(circle_ring(-SPOOL_X, SPOOL_Y, SPOOL_HOLE_R + 2.0, 24, false));
+                holes.push(circle_ring(SPOOL_X, SPOOL_Y, SPOOL_HOLE_R + 2.0, 24, false));
             }
         }
         LabelShape::CenterBand => {
-            holes.push(rounded_rect_ring(0.0, SPOOL_Y, 246.0, 68.0, 42.0, 6));
+            holes.push(rounded_rect_ring(0.0, SPOOL_Y, 246.0, 68.0, 42.0, 10));
         }
         LabelShape::MinimalOval | LabelShape::TopStrip => {}
     }
@@ -929,7 +933,7 @@ fn build_main_shell(
                 WIN_HALF_W,
                 (WIN_Y_TOP - WIN_Y_BOT) * 0.5,
                 12.0,
-                4,
+                8,
             ));
             holes.push(circle_ring(-SPOOL_X, SPOOL_Y, SPOOL_HOLE_R + 2.0, 24, false));
             holes.push(circle_ring(SPOOL_X, SPOOL_Y, SPOOL_HOLE_R + 2.0, 24, false));
@@ -941,7 +945,7 @@ fn build_main_shell(
                 WIDE_WIN_HALF_W,
                 WIDE_WIN_HALF_H,
                 28.0,
-                6,
+                10,
             ));
         }
         ShellStyle::OvalWindow => {
@@ -1030,7 +1034,7 @@ fn build_window_glass(mesh: &mut Mesh3D, shell_style: ShellStyle, mat_glass: Mat
     ];
     let (ring, holes, hw, cy, hh) = match shell_style {
         ShellStyle::WideWindow => (
-            rounded_rect_ring(0.0, WIDE_WIN_CY, WIDE_WIN_HALF_W, WIDE_WIN_HALF_H, 28.0, 6),
+            rounded_rect_ring(0.0, WIDE_WIN_CY, WIDE_WIN_HALF_W, WIDE_WIN_HALF_H, 28.0, 10),
             spool_holes,
             WIDE_WIN_HALF_W,
             WIDE_WIN_CY,
@@ -1047,7 +1051,7 @@ fn build_window_glass(mesh: &mut Mesh3D, shell_style: ShellStyle, mat_glass: Mat
             let cy = (WIN_Y_TOP + WIN_Y_BOT) * 0.5;
             let hh = (WIN_Y_TOP - WIN_Y_BOT) * 0.5;
             (
-                rounded_rect_ring(0.0, cy, WIN_HALF_W, hh, 12.0, 4),
+                rounded_rect_ring(0.0, cy, WIN_HALF_W, hh, 12.0, 8),
                 Vec::new(),
                 WIN_HALF_W,
                 cy,
