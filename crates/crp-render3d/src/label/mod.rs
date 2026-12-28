@@ -220,6 +220,213 @@ impl LabelBaker {
                 self.draw_text_centered(&mut pixmap, wf - 54.0, 45.0, &mins_str, 18.0, true, &design.header_font_family, primary.lighten(0.30));
                 self.draw_text_centered(&mut pixmap, wf * 0.50, 45.0, &side.header_line, 24.0, true, &design.header_font_family, RgbColor::WHITE);
             }
+            // ── 10 Additional Vintage / Studio / Art Editions ────────────────────────
+            CassetteDesign::MaxellGold => {
+                // Iconic black matte XLII-S WideWindow sticker with twin gold pinstripes
+                let matte = RgbColor::from_hex(0x16181C);
+                let accent = if primary.luminance() < 0.25 { RgbColor::from_hex(0xDFB13B) } else { primary };
+                let cream = RgbColor::from_hex(0xF6F0E0);
+                fill_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 22.0, matte);
+                // Top writing card
+                fill_round_rect(&mut pixmap, 18.0, 10.0, wf - 36.0, 74.0, 8.0, cream);
+                draw_writing_lines(&mut pixmap, 32.0, wf - 32.0, &[42.0, 68.0], accent.mix(cream, 0.45));
+                // Twin metallic pinstripes framing the wide window
+                fill_rect(&mut pixmap, 12.0, 88.0, wf - 24.0, 3.0, accent);
+                fill_rect(&mut pixmap, 12.0, 264.0, wf - 24.0, 3.0, accent);
+                fill_rect(&mut pixmap, 12.0, 270.0, wf - 24.0, 1.5, accent.scale(0.65));
+                // Diamond side badge on bottom left
+                fill_diamond(&mut pixmap, 44.0, 294.0, 19.0, 17.0, accent);
+                self.draw_text_centered(&mut pixmap, 44.0, 294.0, side_letter, 18.0, true, &design.header_font_family, accent.contrast_text());
+                self.draw_text_centered(&mut pixmap, wf - 54.0, 294.0, &mins_str, 21.0, true, &design.header_font_family, accent);
+                self.draw_text_centered(&mut pixmap, wf * 0.50, 294.0, &format!("XLII-S  •  EPITAXIAL  •  {dur_str}"), 14.5, true, &design.body_text_font_family, RgbColor::from_hex(0xE8DFC5));
+                self.draw_header_body(&mut pixmap, wf, 14.0, 48.0, side, design, RgbColor::from_hex(0x16181C));
+            }
+            CassetteDesign::TdkClassic => {
+                // Classic TDK D / SA geometric sticker with bold lower block & angled notch
+                let paper = RgbColor::from_hex(0xF7F7F5);
+                let ink = primary.contrast_text();
+                fill_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 24.0, paper);
+                // Top thin color accent cap
+                fill_rect(&mut pixmap, 0.0, 0.0, wf, 12.0, primary);
+                // Side wings & bottom band in bold primary with secondary bevel stripe
+                fill_rect(&mut pixmap, 0.0, 126.0, wf, hf - 126.0, primary);
+                fill_rect(&mut pixmap, 0.0, 118.0, wf, 8.0, secondary);
+                // Angled dynamic accent wedges on left/right wings
+                fill_polygon(&mut pixmap, &[(0.0, 238.0), (112.0, 238.0), (88.0, 320.0), (0.0, 320.0)], primary.scale(0.76));
+                fill_polygon(&mut pixmap, &[(wf, 238.0), (wf - 112.0, 238.0), (wf - 88.0, 320.0), (wf, 320.0)], primary.scale(0.76));
+                draw_writing_lines(&mut pixmap, 26.0, wf - 26.0, &[50.0, 82.0, 106.0], RgbColor::from_hex(0xC2C6CE));
+                // Iconic side letter square on left wing
+                fill_round_rect(&mut pixmap, 26.0, 152.0, 56.0, 56.0, 6.0, paper);
+                self.draw_text_centered(&mut pixmap, 54.0, 180.0, side_letter, 34.0, true, &design.header_font_family, primary);
+                // Large duration number on right wing
+                self.draw_text_centered(&mut pixmap, wf - 54.0, 180.0, &mins_num, 32.0, true, &design.header_font_family, ink);
+                self.draw_text_centered(&mut pixmap, wf * 0.50, 282.0, &format!("DYNAMIC PRECISION  •  {mins_str}  •  {dur_str}"), 16.0, true, &design.body_text_font_family, ink);
+                self.draw_header_body(&mut pixmap, wf, 22.0, 58.0, side, design, RgbColor::from_hex(0x181B20));
+            }
+            CassetteDesign::SonyTriband => {
+                // Retro Sony HF-S cascading three-tone ribbon across middle & bottom
+                let paper = RgbColor::from_hex(0xFAF9F6);
+                let mid = primary.mix(secondary, 0.5);
+                fill_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 24.0, paper);
+                // Three crisp cascading bands
+                fill_rect(&mut pixmap, 0.0, 120.0, wf, 44.0, primary);
+                fill_rect(&mut pixmap, 0.0, 164.0, wf, 44.0, mid);
+                fill_rect(&mut pixmap, 0.0, 208.0, wf, 44.0, secondary);
+                fill_rect(&mut pixmap, 0.0, 252.0, wf, hf - 252.0, RgbColor::from_hex(0x1C1E24));
+                draw_writing_lines(&mut pixmap, 28.0, wf - 28.0, &[48.0, 80.0, 108.0], RgbColor::from_hex(0xC8CDD6));
+                // Left/right side pill badges on dark footer
+                fill_round_rect(&mut pixmap, 24.0, 268.0, 52.0, 36.0, 18.0, primary);
+                self.draw_text_centered(&mut pixmap, 50.0, 286.0, side_letter, 22.0, true, &design.header_font_family, primary.contrast_text());
+                self.draw_text_centered(&mut pixmap, wf - 56.0, 286.0, &mins_str, 20.0, true, &design.header_font_family, secondary.lighten(0.25));
+                self.draw_text_centered(&mut pixmap, wf * 0.50, 286.0, &format!("SUPER FIDELITY HF-S  •  {dur_str}"), 15.0, true, &design.body_text_font_family, RgbColor::from_hex(0xEDF0F5));
+                self.draw_header_body(&mut pixmap, wf, 20.0, 56.0, side, design, RgbColor::from_hex(0x16181C));
+            }
+            CassetteDesign::BasfRetro70 => {
+                // Late-70s German Swiss-grid minimalist sticker (BASF LH Extra)
+                let warm_paper = RgbColor::from_hex(0xF3ECE0);
+                let dark = RgbColor::from_hex(0x1E1B18);
+                fill_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 22.0, warm_paper);
+                // Thick architectural top bar
+                fill_rect(&mut pixmap, 0.0, 0.0, wf, 20.0, primary);
+                // Left & right Swiss index columns
+                fill_rect(&mut pixmap, 14.0, 132.0, 96.0, 106.0, dark);
+                fill_rect(&mut pixmap, wf - 110.0, 132.0, 96.0, 106.0, primary);
+                // Crisp alternating micro-stripes along the bottom
+                for i in 0..4 {
+                    let sy = 252.0 + i as f32 * 8.0;
+                    fill_rect(&mut pixmap, 14.0, sy, wf - 28.0, 3.5, if i % 2 == 0 { primary } else { secondary });
+                }
+                draw_writing_lines(&mut pixmap, 26.0, wf - 26.0, &[58.0, 88.0, 114.0], dark.mix(warm_paper, 0.65));
+                self.draw_text_centered(&mut pixmap, 62.0, 185.0, side_letter, 42.0, true, &design.header_font_family, warm_paper);
+                self.draw_text_centered(&mut pixmap, wf - 62.0, 174.0, &mins_num, 32.0, true, &design.header_font_family, primary.contrast_text());
+                self.draw_text_centered(&mut pixmap, wf - 62.0, 212.0, "MIN", 13.0, true, &design.body_text_font_family, primary.contrast_text());
+                self.draw_text_centered(&mut pixmap, wf * 0.50, 298.0, &format!("LH EXTRA I  •  FERRO SUPER  •  {dur_str}"), 15.0, true, &design.body_text_font_family, dark);
+                self.draw_header_body(&mut pixmap, wf, 28.0, 66.0, side, design, dark);
+            }
+            CassetteDesign::FujiWave => {
+                // Late-80s Japanese Fuji DR-II smooth horizontal gradient frame (WideWindow)
+                fill_hgrad_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 22.0, primary, secondary);
+                // Clean white rounded writing card on top
+                fill_round_rect(&mut pixmap, 18.0, 10.0, wf - 36.0, 74.0, 12.0, RgbColor::from_hex(0xFAFBF8));
+                fill_rect(&mut pixmap, 32.0, 76.0, wf - 64.0, 3.0, primary);
+                draw_writing_lines(&mut pixmap, 32.0, wf - 32.0, &[42.0, 66.0], RgbColor::from_hex(0xCBD3D8));
+                // Floating circular side badge on bottom left
+                fill_circle(&mut pixmap, 46.0, 292.0, 19.0, RgbColor::WHITE);
+                self.draw_text_centered(&mut pixmap, 46.0, 292.0, side_letter, 20.0, true, &design.header_font_family, primary);
+                self.draw_text_centered(&mut pixmap, wf - 54.0, 292.0, &mins_str, 20.0, true, &design.header_font_family, secondary.contrast_text());
+                let mid_ink = primary.mix(secondary, 0.5).contrast_text();
+                self.draw_text_centered(&mut pixmap, wf * 0.50, 292.0, &format!("DR-II HIGH BIAS  •  {dur_str}"), 15.5, true, &design.body_text_font_family, mid_ink);
+                self.draw_header_body(&mut pixmap, wf, 14.0, 48.0, side, design, RgbColor::from_hex(0x162026));
+            }
+            CassetteDesign::BauhausGeo => {
+                // Mid-century Bauhaus geometric art tape on warm parchment
+                let parchment = RgbColor::from_hex(0xF5EFE2);
+                let charcoal = RgbColor::from_hex(0x1B1D20);
+                fill_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 22.0, parchment);
+                // Geometric compositions on left & right wings and bottom band
+                fill_circle(&mut pixmap, 58.0, 186.0, 44.0, primary);
+                fill_rect(&mut pixmap, 12.0, 248.0, 160.0, 56.0, charcoal);
+                fill_rect(&mut pixmap, 178.0, 248.0, 240.0, 56.0, secondary);
+                fill_rect(&mut pixmap, 424.0, 248.0, wf - 436.0, 56.0, primary);
+                fill_polygon(&mut pixmap, &[(wf - 98.0, 142.0), (wf - 18.0, 142.0), (wf - 18.0, 228.0)], secondary);
+                fill_rect(&mut pixmap, 16.0, 114.0, wf - 32.0, 4.0, charcoal);
+                draw_writing_lines(&mut pixmap, 26.0, wf - 26.0, &[50.0, 82.0], charcoal.mix(parchment, 0.65));
+                self.draw_text_centered(&mut pixmap, 58.0, 186.0, side_letter, 36.0, true, &design.header_font_family, primary.contrast_text());
+                self.draw_text_centered(&mut pixmap, 92.0, 276.0, "BAUHAUS", 17.0, true, &design.header_font_family, parchment);
+                self.draw_text_centered(&mut pixmap, 298.0, 276.0, &format!("{quality}  •  {dur_str}"), 14.5, true, &design.body_text_font_family, secondary.contrast_text());
+                self.draw_text_centered(&mut pixmap, wf - 128.0, 276.0, &mins_str, 20.0, true, &design.header_font_family, primary.contrast_text());
+                self.draw_header_body(&mut pixmap, wf, 18.0, 56.0, side, design, charcoal);
+            }
+            CassetteDesign::Vaporwave84 => {
+                // Retro-futuristic 1984 Outrun CenterBand on SmokedClear shell (680x270)
+                let top_col = RgbColor::from_hex(0x160C2E);
+                let bot_col = primary.scale(0.55);
+                fill_vgrad_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 18.0, top_col, bot_col);
+                // Glowing neon horizon bars framing top and bottom
+                fill_rect(&mut pixmap, 14.0, 78.0, wf - 28.0, 4.0, primary);
+                fill_rect(&mut pixmap, 14.0, 85.0, wf - 28.0, 2.0, secondary);
+                fill_rect(&mut pixmap, 14.0, hf - 42.0, wf - 28.0, 3.0, secondary);
+                // Side vertical scanlines in left/right pillars
+                for i in 0..5 {
+                    let sy = 112.0 + i as f32 * 22.0;
+                    fill_rect(&mut pixmap, 16.0, sy, 60.0, 4.0, primary.lighten(0.15));
+                    fill_rect(&mut pixmap, wf - 76.0, sy, 60.0, 4.0, secondary.lighten(0.10));
+                }
+                self.draw_text_centered(&mut pixmap, 48.0, 42.0, side_letter, 30.0, true, &design.header_font_family, secondary);
+                self.draw_text_centered(&mut pixmap, wf - 54.0, 42.0, &mins_num, 26.0, true, &design.header_font_family, primary.lighten(0.25));
+                self.draw_text_centered(&mut pixmap, wf * 0.50, 36.0, &side.header_line, 23.0, true, &design.header_font_family, RgbColor::from_hex(0xFFF6FF));
+                self.draw_text_centered(&mut pixmap, wf * 0.50, 62.0, &side.body_text, 12.5, false, &design.body_text_font_family, secondary.lighten(0.30));
+                self.draw_text_centered(&mut pixmap, wf * 0.50, hf - 20.0, &format!("OUTRUN 1984  •  STEREO  •  {dur_str}"), 14.5, true, &design.body_text_font_family, RgbColor::WHITE);
+            }
+            CassetteDesign::BlueprintLab => {
+                // Engineering drafting blueprint CenterBand on CrystalClear shell (680x270)
+                let bp_bg = RgbColor::from_hex(0x0E3B6E).mix(primary, 0.35);
+                let line_col = RgbColor::from_hex(0xD8EEFF);
+                fill_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 16.0, bp_bg);
+                // Drafting grid
+                let grid = bp_bg.lighten(0.18);
+                for gx in (20..w).step_by(20) {
+                    fill_rect(&mut pixmap, gx as f32, 8.0, 1.0, hf - 16.0, grid);
+                }
+                for gy in (16..h).step_by(20) {
+                    fill_rect(&mut pixmap, 8.0, gy as f32, wf - 16.0, 1.0, grid);
+                }
+                // Technical double border & corner crosshairs
+                stroke_rect(&mut pixmap, 10.0, 10.0, wf - 20.0, hf - 20.0, 1.8, line_col);
+                for &(cx, cy) in &[(28.0, 28.0), (wf - 28.0, 28.0), (28.0, hf - 28.0), (wf - 28.0, hf - 28.0)] {
+                    fill_rect(&mut pixmap, cx - 8.0, cy - 1.0, 16.0, 2.0, line_col);
+                    fill_rect(&mut pixmap, cx - 1.0, cy - 8.0, 2.0, 16.0, line_col);
+                }
+                // Callout header box
+                stroke_rect(&mut pixmap, 92.0, 16.0, wf - 184.0, 58.0, 1.5, line_col);
+                self.draw_text_centered(&mut pixmap, 52.0, 45.0, side_letter, 28.0, true, &design.header_font_family, line_col);
+                self.draw_text_centered(&mut pixmap, wf - 52.0, 45.0, &mins_num, 24.0, true, &design.header_font_family, line_col);
+                self.draw_text_centered(&mut pixmap, wf * 0.50, 36.0, &side.header_line, 21.0, true, &design.header_font_family, RgbColor::WHITE);
+                self.draw_text_centered(&mut pixmap, wf * 0.50, 58.0, &side.body_text, 12.0, false, &design.body_text_font_family, line_col);
+                self.draw_text_centered(&mut pixmap, wf * 0.50, hf - 21.0, &format!("LAB SPEC 70µs  •  {mins_str}  •  {dur_str}"), 14.0, true, &design.body_text_font_family, line_col);
+            }
+            CassetteDesign::StudioMaster => {
+                // Brushed aluminum broadcast mastering strip (MinimalOval, 680x110)
+                let top_alu = RgbColor::from_hex(0xE8ECEF);
+                let bot_alu = RgbColor::from_hex(0xC2CAD2);
+                let ink = RgbColor::from_hex(0x1A1E24);
+                fill_vgrad_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 14.0, top_alu, bot_alu);
+                // Bold red/primary MASTER flag on left
+                fill_round_rect(&mut pixmap, 12.0, 12.0, 74.0, hf - 24.0, 8.0, primary);
+                self.draw_text_centered(&mut pixmap, 49.0, hf * 0.42, side_letter, 30.0, true, &design.header_font_family, primary.contrast_text());
+                self.draw_text_centered(&mut pixmap, 49.0, hf * 0.78, "MASTER", 10.5, true, &design.body_text_font_family, primary.contrast_text());
+                // Calibration micro-ticks along bottom edge
+                for i in 0..=24 {
+                    let tx = 104.0 + (i as f32 / 24.0) * (wf - 208.0);
+                    let th = if i % 6 == 0 { 10.0 } else { 5.0 };
+                    fill_rect(&mut pixmap, tx, hf - th - 6.0, 1.5, th, ink.mix(bot_alu, 0.35));
+                }
+                // Right technical stamp
+                fill_round_rect(&mut pixmap, wf - 92.0, 14.0, 80.0, hf - 28.0, 6.0, secondary);
+                self.draw_text_centered(&mut pixmap, wf - 52.0, hf * 0.40, &mins_str, 18.0, true, &design.header_font_family, secondary.contrast_text());
+                self.draw_text_centered(&mut pixmap, wf - 52.0, hf * 0.72, &dur_str, 13.0, true, &design.body_text_font_family, secondary.contrast_text());
+                self.draw_text_centered(&mut pixmap, wf * 0.50, hf * 0.36, &side.header_line, 23.0, true, &design.header_font_family, ink);
+                self.draw_text_centered(&mut pixmap, wf * 0.50, hf * 0.66, &side.body_text, 13.0, false, &design.body_text_font_family, ink.lighten(0.20));
+            }
+            CassetteDesign::CyberGlass => {
+                // Sleek Y2K frosted dark top-strip on CrystalClear shell (TopStrip, 680x108)
+                let dark_top = RgbColor::from_hex(0x161C24);
+                let dark_bot = RgbColor::from_hex(0x0D1117);
+                fill_vgrad_round_rect(&mut pixmap, 0.0, 0.0, wf, hf, 14.0, dark_top, dark_bot);
+                // Angled dual-accent micro-chevron bars on left & right
+                fill_polygon(&mut pixmap, &[(10.0, 12.0), (30.0, 12.0), (18.0, hf - 12.0), (10.0, hf - 12.0)], primary);
+                fill_polygon(&mut pixmap, &[(34.0, 12.0), (44.0, 12.0), (32.0, hf - 12.0), (22.0, hf - 12.0)], secondary);
+                fill_polygon(&mut pixmap, &[(wf - 30.0, 12.0), (wf - 10.0, 12.0), (wf - 10.0, hf - 12.0), (wf - 18.0, hf - 12.0)], secondary);
+                fill_polygon(&mut pixmap, &[(wf - 44.0, 12.0), (wf - 34.0, 12.0), (wf - 22.0, hf - 12.0), (wf - 32.0, hf - 12.0)], primary);
+                // Sleek top/bottom glowing hairlines
+                fill_rect(&mut pixmap, 52.0, 10.0, wf - 104.0, 2.5, primary);
+                fill_rect(&mut pixmap, 52.0, hf - 12.5, wf - 104.0, 2.5, secondary);
+                self.draw_text_centered(&mut pixmap, 74.0, hf * 0.50, side_letter, 30.0, true, &design.header_font_family, primary.lighten(0.18));
+                self.draw_text_centered(&mut pixmap, wf - 78.0, hf * 0.38, &mins_str, 18.0, true, &design.header_font_family, secondary.lighten(0.18));
+                self.draw_text_centered(&mut pixmap, wf - 78.0, hf * 0.70, &dur_str, 12.5, true, &design.body_text_font_family, RgbColor::from_hex(0xB8C8D8));
+                self.draw_text_centered(&mut pixmap, wf * 0.50, hf * 0.38, &side.header_line, 23.0, true, &design.header_font_family, RgbColor::WHITE);
+                self.draw_text_centered(&mut pixmap, wf * 0.50, hf * 0.72, &format!("TYPE IV CRYSTAL  •  {quality}"), 12.5, true, &design.body_text_font_family, primary.lighten(0.32));
+            }
         }
 
         pixmap_to_straight_rgba(&pixmap)
@@ -421,12 +628,15 @@ fn skia_color(c: RgbColor, a: u8) -> Color {
 }
 
 fn fill_rect(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, c: RgbColor) {
-    let Some(rect) = Rect::from_xywh(x, y, w.max(0.5), h.max(0.5)) else {
+    let w = w.max(1.0);
+    let h = h.max(1.0);
+    let Some(rect) = Rect::from_xywh(x, y, w, h) else {
         return;
     };
     let mut paint = Paint::default();
     paint.set_color(skia_color(c, 255));
-    paint.anti_alias = true;
+    // Avoid tiny-skia 0.11 hairline_aa debug assert on thin (< 2px) AA rects
+    paint.anti_alias = w >= 2.0 && h >= 2.0;
     pixmap.fill_rect(rect, &paint, Transform::identity(), None);
 }
 
@@ -518,6 +728,83 @@ fn draw_diagonal_band(pixmap: &mut Pixmap, x0: f32, y0: f32, x1: f32, y1: f32, w
         };
         pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
     }
+}
+
+fn fill_hgrad_round_rect(
+    pixmap: &mut Pixmap,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    r: f32,
+    left: RgbColor,
+    right: RgbColor,
+) {
+    if let Some(path) = rounded_rect_path(x, y, w, h, r) {
+        let mut paint = Paint::default();
+        paint.anti_alias = true;
+        if let Some(shader) = LinearGradient::new(
+            Point::from_xy(x, y),
+            Point::from_xy(x + w, y),
+            vec![
+                GradientStop::new(0.0, skia_color(left, 255)),
+                GradientStop::new(1.0, skia_color(right, 255)),
+            ],
+            SpreadMode::Pad,
+            Transform::identity(),
+        ) {
+            paint.shader = shader;
+        } else {
+            paint.set_color(skia_color(left, 255));
+        }
+        pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+    }
+}
+
+fn fill_circle(pixmap: &mut Pixmap, cx: f32, cy: f32, r: f32, c: RgbColor) {
+    if let Some(path) = PathBuilder::from_circle(cx, cy, r) {
+        let mut paint = Paint::default();
+        paint.set_color(skia_color(c, 255));
+        paint.anti_alias = true;
+        pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+    }
+}
+
+fn fill_diamond(pixmap: &mut Pixmap, cx: f32, cy: f32, rx: f32, ry: f32, c: RgbColor) {
+    fill_polygon(
+        pixmap,
+        &[(cx, cy - ry), (cx + rx, cy), (cx, cy + ry), (cx - rx, cy)],
+        c,
+    );
+}
+
+fn fill_polygon(pixmap: &mut Pixmap, pts: &[(f32, f32)], c: RgbColor) {
+    if pts.len() < 3 {
+        return;
+    }
+    let mut pb = PathBuilder::new();
+    pb.move_to(pts[0].0, pts[0].1);
+    for &(x, y) in &pts[1..] {
+        pb.line_to(x, y);
+    }
+    pb.close();
+    if let Some(path) = pb.finish() {
+        let mut paint = Paint::default();
+        paint.set_color(skia_color(c, 255));
+        paint.anti_alias = true;
+        pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+    }
+}
+
+fn stroke_rect(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, width: f32, c: RgbColor) {
+    let t = width.max(1.0);
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    fill_rect(pixmap, x, y, w, t, c);
+    fill_rect(pixmap, x, y + h - t, w, t, c);
+    fill_rect(pixmap, x, y, t, h, c);
+    fill_rect(pixmap, x + w - t, y, t, h, c);
 }
 
 fn pixmap_to_straight_rgba(pixmap: &Pixmap) -> RgbaBitmap {

@@ -15,7 +15,8 @@ mod tests {
     use crp_core::model::{CassetteDesign, CassetteDesignModel, CassetteSide, Side};
 
     #[test]
-    fn builds_all_12_designs_and_5_shell_styles_without_nans() {
+    fn builds_all_designs_and_5_shell_styles_without_nans() {
+        assert_eq!(CassetteDesign::ALL.len(), 22);
         for &d in CassetteDesign::ALL {
             let mut model = CassetteDesignModel::default();
             model.design = d;
@@ -83,7 +84,7 @@ mod tests {
     }
 
     #[test]
-    fn bakes_all_12_label_textures_and_exports_obj() {
+    fn bakes_all_label_textures_and_exports_obj() {
         let mut baker = LabelBaker::new();
         let mut side = CassetteSide::new(Side::A);
         side.header_line = "Synthwave Mix 1986".to_string();

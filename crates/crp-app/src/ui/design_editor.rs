@@ -128,20 +128,31 @@ pub fn show_design_editor(
                 .spacing([10.0, 10.0])
                 .show(ui, |ui| {
                     ui.label(tr(lang, "Design:"));
-                    ComboBox::from_id_salt("design_preset_combo")
-                        .selected_text(cassette.design.design.java_name())
-                        .show_ui(ui, |ui| {
-                            for &d in CassetteDesign::ALL {
-                                if ui
-                                    .selectable_value(&mut cassette.design.design, d, d.java_name())
-                                    .clicked()
-                                {
-                                    // Reset custom translucency override so the newly selected design uses its native shell style
-                                    cassette.design.case_translucency = None;
-                                    changed = true;
+                    ui.horizontal(|ui| {
+                        ComboBox::from_id_salt("design_preset_combo")
+                            .width(155.0)
+                            .selected_text(cassette.design.design.java_name())
+                            .show_ui(ui, |ui| {
+                                for &d in CassetteDesign::ALL {
+                                    if ui
+                                        .selectable_value(&mut cassette.design.design, d, d.java_name())
+                                        .clicked()
+                                    {
+                                        // Reset custom translucency override so the newly selected design uses its native shell style
+                                        cassette.design.case_translucency = None;
+                                        changed = true;
+                                    }
                                 }
-                            }
-                        });
+                            });
+                        if ui
+                            .button(tr(lang, "Randomize"))
+                            .on_hover_text(tr(lang, "Randomize design and colors"))
+                            .clicked()
+                        {
+                            cassette.design = cassette.design.randomize_different();
+                            changed = true;
+                        }
+                    });
                     ui.end_row();
 
                     ui.label(tr(lang, "Case color:"));
