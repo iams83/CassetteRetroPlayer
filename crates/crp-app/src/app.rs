@@ -423,14 +423,22 @@ impl CassetteRetroApp {
             self.finish_recording();
             return;
         }
-        let Some(start_secs) = self
+        let Some((start_secs, write_protected)) = self
             .library
             .current()
-            .map(|c| c.current_side_ref().position_seconds())
+            .map(|c| (c.current_side_ref().position_seconds(), c.write_protected))
         else {
             self.show_banner("Load a cassette into the deck before recording.");
             return;
         };
+        if write_protected {
+            self.audio.send(AudioCommand::PlayMechanic(MechanicSound::Reject));
+            self.show_banner(tr(
+                self.lang,
+                "Cassette is write-protected (disable read-only tab in Edit content)",
+            ));
+            return;
+        }
         self.stop_transport(false);
         match self
             .recorder
@@ -847,8 +855,21 @@ impl CassetteRetroApp {
                 self.search_modal.open_for_cassette(self.library.current_index);
             }
             DeckUiAction::ToggleRecord => {
-                self.audio.send(AudioCommand::PlayMechanic(MechanicSound::KeyClick));
-                self.toggle_recording();
+                if !self.recorder.is_recording()
+                    && self.library.current().is_some_and(|c| c.write_protected)
+                {
+                    self.audio.send(AudioCommand::PlayMechanic(MechanicSound::Reject));
+                    self.show_banner(tr(
+                        self.lang,
+                        "Cassette is write-protected (disable read-only tab in Edit content)",
+                    ));
+                } else {
+                    self.audio.send(AudioCommand::PlayMechanic(MechanicSound::KeyClick));
+                    self.toggle_recording();
+                }
+            }
+            DeckUiAction::RecordBlocked => {
+                self.audio.send(AudioCommand::PlayMechanic(MechanicSound::Reject));
             }
             DeckUiAction::CycleRecordSource => {
                 self.audio.send(AudioCommand::PlayMechanic(MechanicSound::KeyClick));

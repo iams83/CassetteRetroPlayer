@@ -49,6 +49,26 @@ pub fn show_content_editor(
                 .size(16.0),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let is_locked = cassette.write_protected;
+            let lock_resp = ui
+                .checkbox(
+                    &mut cassette.write_protected,
+                    RichText::new(tr(lang, "Write-protect tab (read-only)"))
+                        .size(12.5)
+                        .color(if is_locked {
+                            Color32::from_rgb(255, 190, 90)
+                        } else {
+                            Color32::from_rgb(130, 215, 145)
+                        }),
+                )
+                .on_hover_text(tr(
+                    lang,
+                    "Simulates the cassette write-protect tab: uncheck to allow recording onto this tape.",
+                ));
+            if lock_resp.changed() {
+                changed = true;
+            }
+            ui.separator();
             ui.label(
                 RichText::new(tr(lang, "Drop audio files onto Side A or Side B to add tracks."))
                     .size(11.5)

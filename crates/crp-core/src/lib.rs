@@ -162,10 +162,18 @@ mod tests {
 
         let mut lib = CassetteLibrary::default();
         let blank = Cassette::create_blank(90, CassetteDesignModel::default());
+        assert!(!blank.write_protected, "Blank cassettes must be writable by default");
         assert_eq!(blank.tape_length_minutes(), 90);
         assert!((blank.side_a.duration_seconds() - 2700.0).abs() < 1.0);
         assert!((blank.side_b.duration_seconds() - 2700.0).abs() < 1.0);
         lib.add(blank);
+
+        let music = Cassette::from_balanced_tracks(
+            vec![sample_track("LockedSong", 120.0)],
+            CassetteDesignModel::default(),
+        );
+        assert!(music.write_protected, "Music cassettes must be read-only by default");
+        lib.add(music);
 
         let mut store = LibraryStorage::new(path.clone());
         store.save(&lib).unwrap();
@@ -173,11 +181,13 @@ mod tests {
         let mut store2 = LibraryStorage::new(path);
         let report = store2.load(|_| None);
         assert!(!report.incomplete);
-        assert_eq!(report.library.cassettes.len(), 1);
+        assert_eq!(report.library.cassettes.len(), 2);
         let loaded = &report.library.cassettes[0];
+        assert!(!loaded.write_protected);
         assert_eq!(loaded.tape_minutes, 90);
         assert_eq!(loaded.tape_length_minutes(), 90);
         assert!((loaded.side_a.duration_seconds() - 2700.0).abs() < 1.0);
+        assert!(report.library.cassettes[1].write_protected);
     }
 
     #[test]

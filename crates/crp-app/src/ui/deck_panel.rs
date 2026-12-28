@@ -29,6 +29,7 @@ pub enum DeckUiAction {
     ToggleCase,
     OpenSearch,
     ToggleRecord,
+    RecordBlocked,
     CycleRecordSource,
     ToggleTapeSound,
     CycleTapeType,
@@ -43,6 +44,8 @@ pub struct DeckPanelState {
     pub counter_zero: f64,
     pub counter_side: Option<(usize, Side)>,
     rec_hold_started: Option<Instant>,
+    rec_reject_at: Option<Instant>,
+    rec_reject_latched_down: bool,
 }
 
 impl Default for DeckPanelState {
@@ -54,6 +57,8 @@ impl Default for DeckPanelState {
             counter_zero: 0.0,
             counter_side: None,
             rec_hold_started: None,
+            rec_reject_at: None,
+            rec_reject_latched_down: false,
         }
     }
 }
@@ -321,18 +326,29 @@ pub fn show_deck_panel(
     p.rect_filled(disp_rect, CornerRadius::same(4), Color32::from_rgb(12, 15, 18));
     p.rect_stroke(disp_rect, CornerRadius::same(4), Stroke::new(1.0_f32, Color32::from_rgb(66, 72, 80)), StrokeKind::Inside);
 
-    if recording {
+    let write_protected = cassette.is_some_and(|c| c.write_protected);
+    if recording || write_protected {
         state.rec_hold_started = None;
     }
-    let rec_hold_progress = if recording {
+    let rec_hold_progress = if recording || write_protected {
         None
     } else {
         state
             .rec_hold_started
             .map(|t0| (t0.elapsed().as_secs_f32() / REC_HOLD_SECONDS).clamp(0.0, 1.0))
     };
+    let rec_reject_banner = state
+        .rec_reject_at
+        .is_some_and(|t0| t0.elapsed().as_secs_f32() < 2.2);
 
-    let (line1, line2, badge, track_num_badge) = if let Some(hold_p) = rec_hold_progress {
+    let (line1, line2, badge, track_num_badge) = if rec_reject_banner {
+        (
+            "WRITE PROTECTED".to_string(),
+            "Disable read-only tab in Edit content".to_string(),
+            "LOCK".to_string(),
+            String::new(),
+        )
+    } else if let Some(hold_p) = rec_hold_progress {
         if hold_p >= 1.0 {
             (
                 "READY — RELEASE REC".to_string(),
@@ -404,7 +420,7 @@ pub fn show_deck_panel(
         Pos2::new(disp_rect.left() + 8.0 * scale, disp_rect.top() + 8.0 * scale),
         Vec2::new(56.0 * scale, 18.0 * scale),
     );
-    let badge_col = if recording || rec_hold_progress.is_some() {
+    let badge_col = if recording || rec_hold_progress.is_some() || rec_reject_banner {
         Color32::from_rgb(229, 72, 77)
     } else if status == TransportStatus::Play && !paused {
         Color32::from_rgb(83, 215, 105)
@@ -437,7 +453,7 @@ pub fn show_deck_panel(
         Align2::LEFT_CENTER,
         truncate_display(&line1, 36),
         FontId::proportional(13.5 * scale),
-        if recording || rec_hold_progress.is_some() {
+        if recording || rec_hold_progress.is_some() || rec_reject_banner {
             Color32::from_rgb(255, 110, 110)
         } else {
             Color32::from_rgb(255, 198, 92)
@@ -548,6 +564,11 @@ pub fn show_deck_panel(
     }
 
     // ── 5. Lower Mechanical Transport Key Bay (Pure Vector Icons) ───────────────
+    let rec_tip = if write_protected {
+        tr(lang, "Cassette is write-protected (disable read-only tab in Edit content)")
+    } else {
+        tr(lang, "Hold REC for 1s and release to start recording (click to stop)")
+    };
     let keys: &[(TransportIcon, &str, bool, Color32, DeckUiAction, &str)] = &[
         (TransportIcon::Eject, "EJECT", false, Color32::from_rgb(220, 224, 232), DeckUiAction::Eject, tr(lang, "Eject cassette and return to shelf (Esc)")),
         (TransportIcon::Stop, "STOP", false, Color32::from_rgb(235, 145, 75), DeckUiAction::Stop, tr(lang, "Stop tape")),
@@ -555,7 +576,7 @@ pub fn show_deck_panel(
         (TransportIcon::Play, "PLAY", status == TransportStatus::Play || recording, Color32::from_rgb(83, 215, 105), DeckUiAction::Play, tr(lang, "Play cassette (Space)")),
         (TransportIcon::Ffwd, "FFWD", status == TransportStatus::Ffwd, Color32::from_rgb(255, 190, 50), DeckUiAction::Ffwd, tr(lang, "Fast forward tape (Right Arrow)")),
         (TransportIcon::Pause, "PAUSE", paused, Color32::from_rgb(255, 176, 0), DeckUiAction::Pause, tr(lang, "Pause / resume playback")),
-        (TransportIcon::Rec(rec_hold_progress), "REC", recording, Color32::from_rgb(245, 68, 72), DeckUiAction::ToggleRecord, tr(lang, "Hold REC for 1s and release to start recording (click to stop)")),
+        (TransportIcon::Rec(rec_hold_progress), "REC", recording, Color32::from_rgb(245, 68, 72), DeckUiAction::ToggleRecord, rec_tip),
         (TransportIcon::Flip, "FLIP", false, Color32::from_rgb(120, 195, 255), DeckUiAction::Reverse, tr(lang, "Flip cassette to the other side (3D)")),
     ];
 
@@ -567,8 +588,19 @@ pub fn show_deck_panel(
         let kx = bay_x + i as f32 * (key_w + gap);
         let krect = to_rect(kx, 136.0, key_w, 48.0);
         if matches!(act, DeckUiAction::ToggleRecord) {
-            if transport_key_rec_hold(ui, krect, recording, &mut state.rec_hold_started, *led_col, scale, tip) {
-                actions.push(DeckUiAction::ToggleRecord);
+            if let Some(rec_act) = transport_key_rec_hold(
+                ui,
+                krect,
+                recording,
+                write_protected,
+                &mut state.rec_hold_started,
+                &mut state.rec_reject_at,
+                &mut state.rec_reject_latched_down,
+                *led_col,
+                scale,
+                tip,
+            ) {
+                actions.push(rec_act);
             }
         } else if transport_key(ui, krect, *icon, label, *latched, *led_col, scale, tip) {
             actions.push(act.clone());
@@ -945,13 +977,16 @@ fn transport_key_rec_hold(
     ui: &mut Ui,
     rect: Rect,
     recording: bool,
+    write_protected: bool,
     hold_started: &mut Option<Instant>,
+    reject_at: &mut Option<Instant>,
+    reject_latched_down: &mut bool,
     led_col: Color32,
     scale: f32,
     tip: &str,
-) -> bool {
+) -> Option<DeckUiAction> {
     let resp = ui.allocate_rect(rect, Sense::click_and_drag());
-    let mut trigger = false;
+    let mut action: Option<DeckUiAction> = None;
     let mut progress: Option<f32> = None;
 
     let pointer_in = ui
@@ -961,10 +996,24 @@ fn transport_key_rec_hold(
 
     if recording {
         *hold_started = None;
+        *reject_latched_down = false;
         if resp.clicked() {
-            trigger = true;
+            action = Some(DeckUiAction::ToggleRecord);
+        }
+    } else if write_protected {
+        *hold_started = None;
+        if resp.is_pointer_button_down_on() {
+            if !*reject_latched_down {
+                *reject_latched_down = true;
+                *reject_at = Some(Instant::now());
+                action = Some(DeckUiAction::RecordBlocked);
+            }
+            ui.ctx().request_repaint();
+        } else {
+            *reject_latched_down = false;
         }
     } else if resp.is_pointer_button_down_on() {
+        *reject_latched_down = false;
         if pointer_in {
             let t0 = *hold_started.get_or_insert_with(Instant::now);
             let p = (t0.elapsed().as_secs_f32() / REC_HOLD_SECONDS).clamp(0.0, 1.0);
@@ -978,11 +1027,25 @@ fn transport_key_rec_hold(
         let held_secs = t0.elapsed().as_secs_f32();
         let released_on_btn = pointer_in || resp.clicked() || resp.hovered();
         if held_secs >= REC_HOLD_SECONDS && released_on_btn {
-            trigger = true;
+            action = Some(DeckUiAction::ToggleRecord);
         }
     }
 
-    let down = recording || resp.is_pointer_button_down_on();
+    // If write-protected, briefly dip the button (~110 ms) then automatically bounce it back up
+    // even while the user's mouse is still pressed!
+    let reject_bouncing = write_protected
+        && reject_at.is_some_and(|t0| {
+            let e = t0.elapsed().as_secs_f32();
+            if e < 2.25 {
+                ui.ctx().request_repaint();
+            }
+            e < 0.11
+        });
+    let down = if write_protected && !recording {
+        reject_bouncing
+    } else {
+        recording || resp.is_pointer_button_down_on()
+    };
     let p = ui.painter().clone();
     let key_rect = if down {
         rect.translate(Vec2::new(0.0, 2.0 * scale))
@@ -1024,7 +1087,7 @@ fn transport_key_rec_hold(
         CornerRadius::same(1),
         if led_lit {
             led_col
-        } else if progress.is_some() {
+        } else if progress.is_some() || reject_bouncing {
             Color32::from_rgb(138, 42, 46)
         } else {
             Color32::from_rgb(28, 30, 34)
@@ -1044,7 +1107,7 @@ fn transport_key_rec_hold(
     );
 
     resp.on_hover_text(tip);
-    trigger
+    action
 }
 
 #[allow(clippy::too_many_arguments)]

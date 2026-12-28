@@ -238,7 +238,9 @@ impl AudioEngine {
                 return;
             }
             AudioCommand::PlayMechanic(s) => {
-                if self.params.mechanic_enabled.load(Ordering::Relaxed) && *s != MechanicSound::Wind
+                if *s == MechanicSound::Reject
+                    || (self.params.mechanic_enabled.load(Ordering::Relaxed)
+                        && *s != MechanicSound::Wind)
                 {
                     let _ = self.mech_tx.send(*s);
                 }
@@ -344,30 +346,42 @@ fn open_output_stream(
             l *= smoothed_gain;
             r *= smoothed_gain;
 
-            if mech_enabled {
-                let mut m_sample = 0.0f32;
-                let mut i = 0;
-                while i < active_oneshots.len() {
-                    let clip = bank.clip(active_oneshots[i].sound);
-                    let c = active_oneshots[i].cursor;
-                    if c < clip.len() {
+            let mut m_sample = 0.0f32;
+            let mut r_sample = 0.0f32;
+            let mut i = 0;
+            while i < active_oneshots.len() {
+                let snd = active_oneshots[i].sound;
+                let clip = bank.clip(snd);
+                let c = active_oneshots[i].cursor;
+                if c < clip.len() {
+                    if snd == MechanicSound::Reject {
+                        r_sample += clip[c];
+                    } else if mech_enabled {
                         m_sample += clip[c];
-                        active_oneshots[i].cursor += 1;
-                        i += 1;
-                    } else {
-                        active_oneshots.swap_remove(i);
                     }
+                    active_oneshots[i].cursor += 1;
+                    i += 1;
+                } else {
+                    active_oneshots.swap_remove(i);
                 }
-                if winding {
-                    let wclip = bank.clip(MechanicSound::Wind);
-                    if !wclip.is_empty() {
-                        m_sample += wclip[wind_cursor % wclip.len()];
-                        wind_cursor = (wind_cursor + 1) % wclip.len();
-                    }
+            }
+            if mech_enabled && winding {
+                let wclip = bank.clip(MechanicSound::Wind);
+                if !wclip.is_empty() {
+                    m_sample += wclip[wind_cursor % wclip.len()];
+                    wind_cursor = (wind_cursor + 1) % wclip.len();
                 }
+            }
+            if m_sample != 0.0 {
                 let scaled_m = m_sample * mech_vol * smoothed_gain.max(0.25);
                 l += scaled_m;
                 r += scaled_m;
+            }
+            if r_sample != 0.0 {
+                // Reject "meeec" alert always stays clearly audible
+                let scaled_r = r_sample * mech_vol.max(0.45) * smoothed_gain.max(0.35);
+                l += scaled_r;
+                r += scaled_r;
             }
 
             out_stereo[2 * f] = l.clamp(-1.0, 1.0);

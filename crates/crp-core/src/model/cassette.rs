@@ -14,6 +14,9 @@ pub struct Cassette {
     /// Fixed tape length in total minutes across both sides for blank/recording cassettes
     /// (e.g. `46`, `60`, `90`, `120`). `0` means automatic length matching its tracks.
     pub tape_minutes: u32,
+    /// Simulates the physical write-protect tab on top of a cassette:
+    /// `true` = read-only (default for music cassettes), `false` = writable (default for blank cassettes).
+    pub write_protected: bool,
 }
 
 impl Cassette {
@@ -33,6 +36,7 @@ impl Cassette {
             side_b,
             current_side: Side::A,
             tape_minutes: mins,
+            write_protected: false,
         };
         cassette.balance_blank_tape();
         cassette
@@ -60,6 +64,7 @@ impl Cassette {
             side_b,
             current_side: Side::A,
             tape_minutes: 0,
+            write_protected: true,
         };
         cassette.balance_blank_tape();
         cassette.side_a.auto_write_printed_text();
@@ -84,6 +89,7 @@ impl Cassette {
             side_b,
             current_side: Side::A,
             tape_minutes: 0,
+            write_protected: true,
         };
         cassette.balance_blank_tape();
         cassette.side_a.auto_write_printed_text();

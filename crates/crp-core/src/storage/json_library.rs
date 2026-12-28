@@ -238,6 +238,7 @@ impl LibraryStorage {
                 progress: c.progress(),
             },
             tape_minutes: if c.tape_minutes > 0 { Some(c.tape_minutes) } else { None },
+            write_protected: Some(c.write_protected),
             side_a: JsonSide {
                 header_line: c.side_a.header_line.clone(),
                 body_text: c.side_a.body_text.clone(),
@@ -307,6 +308,9 @@ impl LibraryStorage {
         if let Some(mins) = jc.tape_minutes.filter(|&m| m > 0) {
             cassette.tape_minutes = mins;
         }
+        cassette.write_protected = jc
+            .write_protected
+            .unwrap_or(cassette.tape_minutes == 0);
         cassette.balance_blank_tape();
         cassette.side_a.header_line = jc.side_a.header_line;
         cassette.side_a.body_text = jc.side_a.body_text;
@@ -337,6 +341,8 @@ struct JsonCassette {
     status: JsonStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tape_minutes: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    write_protected: Option<bool>,
     side_a: JsonSide,
     side_b: JsonSide,
 }

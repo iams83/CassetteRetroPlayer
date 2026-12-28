@@ -13,16 +13,18 @@ pub enum MechanicSound {
     Reverse,
     Wind,
     KeyClick,
+    Reject,
 }
 
 impl MechanicSound {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Insert,
         Self::Eject,
         Self::AutoStop,
         Self::Reverse,
         Self::Wind,
         Self::KeyClick,
+        Self::Reject,
     ];
 
     pub fn index(self) -> usize {
@@ -147,6 +149,34 @@ fn wind(rng: &mut GaussianRng) -> Vec<f64> {
     samples
 }
 
+fn reject_buzz(rng: &mut GaussianRng) -> Vec<f64> {
+    let rate = SYNTH_RATE as f64;
+    let dur = 0.28;
+    let total = (dur * rate) as usize;
+    let mut out = vec![0.0; total];
+    let knock = clunk(rng, 0.0, 0.010, 0.55);
+    for (i, sample) in out.iter_mut().enumerate() {
+        let t = i as f64 / rate;
+        let env = (t / 0.004).min(1.0)
+            * if t > dur - 0.06 {
+                ((dur - t) / 0.06).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+        // Classic retro "meeec" error buzz: detuned low reed harmonics + brief plastic tab knock
+        let f1 = 152.0;
+        let f2 = 160.0;
+        let tone = 0.42 * (2.0 * PI * f1 * t).sin()
+            + 0.36 * (2.0 * PI * f2 * t).sin()
+            + 0.24 * (2.0 * PI * f1 * 2.0 * t).sin()
+            + 0.18 * (2.0 * PI * f2 * 3.0 * t).sin()
+            + 0.10 * (2.0 * PI * f1 * 5.0 * t).sin();
+        let k = knock.get(i).copied().unwrap_or(0.0);
+        *sample = 0.72 * env * (tone * 0.65).tanh() + k * 0.5;
+    }
+    out
+}
+
 fn mix_parts(level: f64, parts: &[Vec<f64>]) -> Vec<f64> {
     let length = parts.iter().map(Vec::len).max().unwrap_or(0);
     let mut out = vec![0.0; length];
@@ -228,7 +258,7 @@ fn resample_linear(samples: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
 /// Pre-rendered bank of all mechanical cassette deck noises resampled to the active output rate.
 #[derive(Debug, Clone)]
 pub struct MechanicBank {
-    clips: [Vec<f32>; 6],
+    clips: [Vec<f32>; 7],
 }
 
 impl MechanicBank {
@@ -269,6 +299,7 @@ impl MechanicBank {
                     }
                     mix_parts(0.45, &[clunk(&mut rng, 0.0, 0.012, 0.9)])
                 }
+                MechanicSound::Reject => reject_buzz(&mut rng),
             };
             let mono_f32: Vec<f32> = mono_f64
                 .into_iter()
@@ -285,6 +316,7 @@ impl MechanicBank {
                 render_one(MechanicSound::Reverse),
                 render_one(MechanicSound::Wind),
                 render_one(MechanicSound::KeyClick),
+                render_one(MechanicSound::Reject),
             ],
         }
     }
