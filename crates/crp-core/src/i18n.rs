@@ -29,6 +29,16 @@ pub fn tr(lang: Language, english: &'static str) -> &'static str {
 fn translate_de(en: &str) -> Option<&'static str> {
     Some(match en {
         "Find a track" => "Titel suchen",
+        "cassette" => "Kassette",
+        "cassettes" => "Kassetten",
+        "folder" => "Ordner",
+        "folders" => "Ordner",
+        "cols" => "Spalten",
+        "More columns" => "Mehr Spalten",
+        "Fewer columns" => "Weniger Spalten",
+        "Loudness scan" => "Pegelscan",
+        "Scanning EBU R 128 loudness in the background (cached automatically)." => "Misst die Lautheit (EBU R 128) im Hintergrund (wird automatisch zwischengespeichert).",
+        "Load a cassette into the deck before recording." => "Bitte zuerst eine Kassette einlegen, bevor die Aufnahme startet.",
         "Drag music files" => "Musikdateien oder Ordner hierher ziehen,",
         "to create a new cassette." => "um eine neue Kassette anzulegen.",
         "Add folder..." => "Ordner hinzufügen...",
@@ -124,6 +134,16 @@ fn translate_de(en: &str) -> Option<&'static str> {
 fn translate_es(en: &str) -> Option<&'static str> {
     Some(match en {
         "Find a track" => "Buscar pista",
+        "cassette" => "cinta",
+        "cassettes" => "cintas",
+        "folder" => "carpeta",
+        "folders" => "carpetas",
+        "cols" => "cols",
+        "More columns" => "Más columnas",
+        "Fewer columns" => "Menos columnas",
+        "Loudness scan" => "Escaneando volumen",
+        "Scanning EBU R 128 loudness in the background (cached automatically)." => "Calculando sonoridad EBU R 128 en segundo plano (se guarda en caché automáticamente).",
+        "Load a cassette into the deck before recording." => "Carga una cinta en el reproductor antes de grabar.",
         "Drag music files" => "Arrastra música o carpetas",
         "to create a new cassette." => "para crear un nuevo cassette.",
         "Add folder..." => "Añadir carpeta...",

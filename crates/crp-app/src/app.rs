@@ -430,7 +430,10 @@ impl CassetteRetroApp {
             .current()
             .map(|c| (c.current_side_ref().position_seconds(), c.write_protected))
         else {
-            self.show_banner("Load a cassette into the deck before recording.");
+            self.show_banner(tr(
+                self.lang,
+                "Load a cassette into the deck before recording.",
+            ));
             return;
         };
         if write_protected {
@@ -1364,6 +1367,7 @@ impl eframe::App for CassetteRetroApp {
                                 &self.library,
                                 self.settings.library_columns,
                                 self.missing_count,
+                                self.loudness.progress(),
                                 &mut self.shelf_filter,
                                 &mut self.focus_shelf_filter,
                                 &mut self.library_list_shown,
@@ -1834,9 +1838,11 @@ impl eframe::App for CassetteRetroApp {
                 }
             });
 
-        // Smart repaint scheduling: 60 FPS only when active/animating, ~0% CPU when idle!
-        if animating || self.recorder.is_recording() || self.loudness.pending_count() > 0 {
+        // Smart repaint scheduling: 60 FPS only when active/animating, 4 FPS for background loudness progress, ~0% CPU when idle!
+        if animating || self.recorder.is_recording() {
             ctx.request_repaint_after(Duration::from_millis(16));
+        } else if self.loudness.pending_count() > 0 {
+            ctx.request_repaint_after(Duration::from_millis(250));
         }
     }
 }

@@ -68,14 +68,24 @@
 
 ## Build and Run
 
-Requires the [Rust toolchain](https://rustup.rs/) (`cargo` + `rustc`). On Windows, `.cargo/config.toml` automatically links the C runtime statically (`+crt-static`) and embeds the application icon & version metadata (`v0.2.0`) so the resulting executable is 100% standalone and portable.
+Requires **Rust 1.89+** (`cargo` + `rustc`, recommended via [rustup](https://rustup.rs/) if your Linux distro ships an older compiler such as Debian 13's `1.85`).
+
+- **Linux system dependencies** (for D-Bus/MPRIS & ALSA/PipeWire capture/playback):
+  ```bash
+  # Debian / Ubuntu
+  sudo apt install pkg-config libdbus-1-dev libasound2-dev
+
+  # Fedora
+  sudo dnf install pkgconf-pkg-config dbus-devel alsa-lib-devel
+  ```
+- **Windows:** `.cargo/config.toml` automatically links the C runtime statically (`+crt-static`) and embeds the application icon & version metadata (`v0.2.0`) so the resulting executable is 100% standalone and portable.
 
 ```bash
 # Run in release mode (recommended for full GPU + audio performance)
 cargo run --release
 
 # Build standalone portable executable
-cargo build --release
+cargo build --release --locked
 # Output: target/release/cassette-retro-player(.exe)
 
 # Run all workspace unit tests

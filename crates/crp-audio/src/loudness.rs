@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::UNIX_EPOCH;
@@ -32,6 +33,8 @@ struct CachedEntry {
 pub struct LoudnessManager {
     cache: Arc<Mutex<HashMap<PathBuf, CachedEntry>>>,
     pending: Arc<Mutex<HashSet<PathBuf>>>,
+    batch_total: Arc<AtomicUsize>,
+    batch_done: Arc<AtomicUsize>,
     tx: Sender<PathBuf>,
     cache_path: PathBuf,
 }
@@ -49,19 +52,25 @@ impl LoudnessManager {
 
         let cache = Arc::new(Mutex::new(initial_map));
         let pending = Arc::new(Mutex::new(HashSet::<PathBuf>::new()));
+        let batch_total = Arc::new(AtomicUsize::new(0));
+        let batch_done = Arc::new(AtomicUsize::new(0));
         let (tx, rx) = unbounded::<PathBuf>();
 
         let cache_bg = Arc::clone(&cache);
         let pending_bg = Arc::clone(&pending);
+        let total_bg = Arc::clone(&batch_total);
+        let done_bg = Arc::clone(&batch_done);
         let save_path = cache_path.clone();
 
         let _ = thread::Builder::new()
             .name("crp-loudness".into())
-            .spawn(move || worker_loop(rx, cache_bg, pending_bg, save_path));
+            .spawn(move || worker_loop(rx, cache_bg, pending_bg, total_bg, done_bg, save_path));
 
         Self {
             cache,
             pending,
+            batch_total,
+            batch_done,
             tx,
             cache_path,
         }
@@ -88,6 +97,7 @@ impl LoudnessManager {
         }
         if let Ok(mut p) = self.pending.lock() {
             if p.insert(path.to_path_buf()) {
+                self.batch_total.fetch_add(1, Ordering::Relaxed);
                 let _ = self.tx.send(path.to_path_buf());
             }
         }
@@ -102,6 +112,17 @@ impl LoudnessManager {
 
     pub fn pending_count(&self) -> usize {
         self.pending.lock().map(|p| p.len()).unwrap_or(0)
+    }
+
+    /// Returns `Some((completed, total))` while background EBU R 128 scanning is active.
+    pub fn progress(&self) -> Option<(usize, usize)> {
+        let pending = self.pending_count();
+        if pending == 0 {
+            return None;
+        }
+        let done = self.batch_done.load(Ordering::Relaxed);
+        let total = self.batch_total.load(Ordering::Relaxed).max(done + pending);
+        Some((done.min(total), total))
     }
 }
 
@@ -120,6 +141,8 @@ fn worker_loop(
     rx: Receiver<PathBuf>,
     cache: Arc<Mutex<HashMap<PathBuf, CachedEntry>>>,
     pending: Arc<Mutex<HashSet<PathBuf>>>,
+    batch_total: Arc<AtomicUsize>,
+    batch_done: Arc<AtomicUsize>,
     save_path: PathBuf,
 ) {
     let mut dirty = 0usize;
@@ -139,8 +162,17 @@ fn worker_loop(
                 dirty += 1;
             }
         }
-        if let Ok(mut p) = pending.lock() {
+        let now_empty = if let Ok(mut p) = pending.lock() {
             p.remove(&path);
+            p.is_empty()
+        } else {
+            false
+        };
+        if now_empty {
+            batch_total.store(0, Ordering::Relaxed);
+            batch_done.store(0, Ordering::Relaxed);
+        } else {
+            batch_done.fetch_add(1, Ordering::Relaxed);
         }
         if dirty >= 4 || rx.is_empty() {
             if dirty > 0 {

@@ -182,6 +182,7 @@ pub fn show_library_view(
     library: &CassetteLibrary,
     columns: usize,
     missing_count: usize,
+    loudness_progress: Option<(usize, usize)>,
     filter_query: &mut String,
     focus_filter: &mut bool,
     show_list_panel: &mut bool,
@@ -309,16 +310,30 @@ pub fn show_library_view(
         .inner_margin(Margin::symmetric(6, 4))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
+                let cassettes_word = if cassettes.len() == 1 {
+                    tr(lang, "cassette")
+                } else {
+                    tr(lang, "cassettes")
+                };
+                let folders_word = if library.folders.len() == 1 {
+                    tr(lang, "folder")
+                } else {
+                    tr(lang, "folders")
+                };
                 let count_text = if filtering {
-                    format!("{} / {} cassettes", visible_indices.len(), cassettes.len())
+                    format!(
+                        "{} / {} {cassettes_word}",
+                        visible_indices.len(),
+                        cassettes.len()
+                    )
                 } else if !library.folders.is_empty() {
                     format!(
-                        "{} cassettes ({} folders)",
+                        "{} {cassettes_word} ({} {folders_word})",
                         cassettes.len(),
                         library.folders.len()
                     )
                 } else {
-                    format!("{} cassettes", cassettes.len())
+                    format!("{} {cassettes_word}", cassettes.len())
                 };
                 ui.label(
                     RichText::new(count_text)
@@ -394,20 +409,71 @@ pub fn show_library_view(
                     *show_list_panel = !*show_list_panel;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("+").on_hover_text("More columns").clicked() {
+                    if ui
+                        .small_button("+")
+                        .on_hover_text(tr(lang, "More columns"))
+                        .clicked()
+                    {
                         actions.push(LibraryUiAction::ChangeColumns(1));
                     }
                     ui.label(
-                        RichText::new(format!("{columns} cols"))
+                        RichText::new(format!("{columns} {}", tr(lang, "cols")))
                             .size(12.0)
                             .color(Color32::from_rgb(160, 165, 174)),
                     );
-                    if ui.small_button("-").on_hover_text("Fewer columns").clicked() {
+                    if ui
+                        .small_button("-")
+                        .on_hover_text(tr(lang, "Fewer columns"))
+                        .clicked()
+                    {
                         actions.push(LibraryUiAction::ChangeColumns(-1));
                     }
                 });
             });
         });
+
+    if let Some((done, total)) = loudness_progress {
+        let frac = if total > 0 {
+            (done as f32 / total as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        Frame::new()
+            .fill(Color32::from_rgba_unmultiplied(36, 33, 26, 220))
+            .inner_margin(Margin::symmetric(10, 3))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let lbl = ui.label(
+                        RichText::new(format!("{}: {done} / {total}", tr(lang, "Loudness scan")))
+                            .size(11.5)
+                            .color(Color32::from_rgb(245, 200, 96)),
+                    );
+                    lbl.on_hover_text(tr(
+                        lang,
+                        "Scanning EBU R 128 loudness in the background (cached automatically).",
+                    ));
+                    let bar_w = (ui.available_width().min(220.0)).max(60.0);
+                    let (bar_rect, _) =
+                        ui.allocate_exact_size(Vec2::new(bar_w, 7.0), Sense::hover());
+                    ui.painter().rect_filled(
+                        bar_rect,
+                        CornerRadius::same(3),
+                        Color32::from_rgb(22, 24, 29),
+                    );
+                    if frac > 0.0 {
+                        let fill_rect = Rect::from_min_size(
+                            bar_rect.min,
+                            Vec2::new((bar_rect.width() * frac).max(4.0), bar_rect.height()),
+                        );
+                        ui.painter().rect_filled(
+                            fill_rect,
+                            CornerRadius::same(3),
+                            Color32::from_rgb(255, 176, 0),
+                        );
+                    }
+                });
+            });
+    }
 
     ui.separator();
     ui.add_space(4.0);
@@ -1264,8 +1330,13 @@ pub fn show_library_view(
                                                 shelf_drag.open_folder(folder, false);
                                             }
                                             if !modal_open && !is_dragging {
+                                                let unit = if members.len() == 1 {
+                                                    tr(lang, "cassette")
+                                                } else {
+                                                    tr(lang, "cassettes")
+                                                };
                                                 let tip = format!(
-                                                    "{} ({} cassettes)",
+                                                    "{} ({} {unit})",
                                                     folder.name,
                                                     members.len()
                                                 );
@@ -1336,21 +1407,40 @@ pub fn show_library_view(
                                         Stroke::new(1.8_f32, border_col),
                                         StrokeKind::Inside,
                                     );
-                                    let clipped = ui.painter().with_clip_rect(inner.shrink(8.0));
-                                    clipped.text(
-                                        Pos2::new(inner.center().x, inner.center().y - 11.0),
-                                        Align2::CENTER_CENTER,
-                                        format!("+  {}", tr(lang, "Drag music files")),
-                                        FontId::proportional((card_w * 0.062).clamp(11.0, 15.5)),
-                                        Color32::from_rgb(218, 222, 230),
+                                    let text_box = inner.shrink(10.0);
+                                    let clipped = ui.painter().with_clip_rect(text_box);
+                                    let mut job = egui::text::LayoutJob::default();
+                                    job.halign = egui::Align::Center;
+                                    job.wrap.max_width = text_box.width().max(60.0);
+                                    job.append(
+                                        &format!("+  {}\n", tr(lang, "Drag music files")),
+                                        0.0,
+                                        egui::TextFormat {
+                                            font_id: FontId::proportional(
+                                                (card_w * 0.058).clamp(11.0, 14.5),
+                                            ),
+                                            color: Color32::from_rgb(218, 222, 230),
+                                            ..Default::default()
+                                        },
                                     );
-                                    clipped.text(
-                                        Pos2::new(inner.center().x, inner.center().y + 11.0),
-                                        Align2::CENTER_CENTER,
+                                    job.append(
                                         tr(lang, "to create a new cassette."),
-                                        FontId::proportional((card_w * 0.052).clamp(10.0, 13.0)),
-                                        Color32::from_rgb(152, 158, 170),
+                                        0.0,
+                                        egui::TextFormat {
+                                            font_id: FontId::proportional(
+                                                (card_w * 0.050).clamp(10.0, 12.5),
+                                            ),
+                                            color: Color32::from_rgb(152, 158, 170),
+                                            ..Default::default()
+                                        },
                                     );
+                                    let galley = ui.fonts(|f| f.layout_job(job));
+                                    let text_pos = Pos2::new(
+                                        text_box.center().x,
+                                        (text_box.center().y - galley.size().y * 0.5)
+                                            .max(text_box.top()),
+                                    );
+                                    clipped.galley(text_pos, galley, Color32::WHITE);
                                     if !modal_open && resp.clicked() {
                                         actions.push(LibraryUiAction::OpenAddFilesDialog);
                                     }
